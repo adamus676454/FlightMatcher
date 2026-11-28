@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Single live test: KRK -> BGY, ~60 days out, via Kiwi MCP."""
+"""FlightMatcher — Single live test: KRK -> BGY, ~60 days out, via Kiwi MCP."""
 import requests
 import json
 from datetime import datetime, timedelta
@@ -18,7 +18,7 @@ resp = session.post(MCP_URL, json={
     "params": {
         "protocolVersion": "2025-03-26",
         "capabilities": {},
-        "clientInfo": {"name": "azair-extended", "version": "0.1.0"}
+        "clientInfo": {"name": "flightmatcher", "version": "0.1.0"}
     }
 }, timeout=15)
 sid = resp.headers.get("Mcp-Session-Id") or resp.headers.get("mcp-session-id")

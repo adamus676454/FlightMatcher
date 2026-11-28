@@ -1,5 +1,5 @@
 """
-providers/kiwi_mcp.py – Kiwi MCP Streamable HTTP (JSON-RPC 2.0) client.
+providers/kiwi_mcp.py – FlightMatcher Kiwi MCP Streamable HTTP (JSON-RPC 2.0) client.
 
 Protocol: MCP Streamable HTTP over https://mcp.kiwi.com
 Tool: search-flight
@@ -10,8 +10,7 @@ Response: SSE (text/event-stream) with JSON-RPC result in data: lines
 from __future__ import annotations
 
 import json
-import time
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import requests as _requests
 
@@ -53,11 +52,19 @@ class KiwiMCPClient:
         ct = resp.headers.get("Content-Type", "")
 
         if "text/event-stream" in ct:
-            # SSE: find the data: line with our JSON-RPC response
+            # SSE: find data: line with matching JSON-RPC id, or last valid message
+            last_msg = None
+            req_id = payload.get("id")
             for line in resp.text.splitlines():
                 if line.startswith("data: "):
-                    return json.loads(line[6:])
-            return None
+                    try:
+                        msg = json.loads(line[6:])
+                        last_msg = msg
+                        if req_id is not None and msg.get("id") == req_id:
+                            return msg
+                    except (json.JSONDecodeError, ValueError):
+                        continue
+            return last_msg
         else:
             # Plain JSON
             return resp.json()
@@ -75,7 +82,7 @@ class KiwiMCPClient:
             "params": {
                 "protocolVersion": "2025-03-26",
                 "capabilities": {},
-                "clientInfo": {"name": "azair-extended", "version": "0.1.0"},
+                "clientInfo": {"name": "flightmatcher", "version": "0.1.0"},
             },
         })
 
@@ -182,7 +189,20 @@ def parse_kiwi_response(raw: dict, fly_from: str, fly_to: str) -> list[dict]:
 
     Returns a list of round-trip offer dicts ready for display or caching.
     """
+    # Check for JSON-RPC error
+    if "error" in raw:
+        err = raw["error"]
+        raise RuntimeError(f"Kiwi MCP JSON-RPC error: {err}")
+
     result = raw.get("result", {})
+    if result.get("isError") is True:
+        err_text = ""
+        for c in result.get("content", []):
+            if c.get("type") == "text":
+                err_text = c.get("text", "")
+                break
+        raise RuntimeError(f"Kiwi MCP server error: {err_text}")
+
     content = result.get("content", [])
 
     if not content:
@@ -205,6 +225,11 @@ def parse_kiwi_response(raw: dict, fly_from: str, fly_to: str) -> list[dict]:
     flights = []
 
     for it in itineraries:
+        # Price validation: skip offers with price <= 0 or None
+        price = it.get("price")
+        if price is None or float(price) <= 0:
+            continue
+
         ob = it.get("outbound", {})
         ib = it.get("inbound")
 
@@ -225,7 +250,7 @@ def parse_kiwi_response(raw: dict, fly_from: str, fly_to: str) -> list[dict]:
             "dest_airport": ob_to,
             "orig_metro_group": get_metro_group(ob_from),
             "dest_metro_group": get_metro_group(ob_to),
-            "price_eur": it.get("price", 0),
+            "price_eur": float(price),
             "price_formatted": it.get("priceFormatted", ""),
             "currency": data.get("currency", "EUR"),
             "stops": ob_stops,

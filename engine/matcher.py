@@ -1,5 +1,5 @@
 """
-engine/matcher.py – SQL-based matcher that JOINs outbound and inbound one-way
+engine/matcher.py – FlightMatcher SQL-based matcher that JOINs outbound and inbound one-way
                     flight legs from SQLite into combined round-trip offers.
 
 Matching rules:
@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import datetime
+
+from config import expand_with_metro_siblings
 
 WEEKDAY_MAP = {0: "Pn", 1: "Wt", 2: "Śr", 3: "Cz", 4: "Pt", 5: "Sb", 6: "Nd"}
 WEEKDAY_INDEX_MAP = {
@@ -105,15 +107,19 @@ def match_roundtrips(
         conditions_ret.append(f"r.query_hash IN ({ph})")
         params_ret.extend(query_hashes_inbound)
 
-    # Destination airports filter in SQL (applied before LIMIT 500)
+    # Destination airports filter in SQL (applied before LIMIT)
     if dest_airports:
         ph_dest = ",".join("?" for _ in dest_airports)
         conditions_out.append(f"o.dest_airport IN ({ph_dest})")
         params_out.extend(dest_airports)
-        conditions_ret.append(f"r.orig_airport IN ({ph_dest})")
-        params_ret.extend(dest_airports)
 
-    # Date range filters in SQL (applied before LIMIT 500)
+        # Expand return leg origins with metro siblings
+        ret_allowed = expand_with_metro_siblings(dest_airports)
+        ph_ret = ",".join("?" for _ in ret_allowed)
+        conditions_ret.append(f"r.orig_airport IN ({ph_ret})")
+        params_ret.extend(ret_allowed)
+
+    # Date range filters in SQL (applied before LIMIT)
     if out_date_from:
         conditions_out.append("o.flight_date >= ?")
         params_out.append(out_date_from)
@@ -127,16 +133,23 @@ def match_roundtrips(
         conditions_ret.append("r.flight_date <= ?")
         params_ret.append(ret_date_to)
 
-    # Mock mode filter in SQL (applied before LIMIT 500)
+    # Mock mode filter in SQL (applied before LIMIT)
     if is_mock is not None:
         conditions_out.append("o.is_mock = ?")
         params_out.append(1 if is_mock else 0)
         conditions_ret.append("r.is_mock = ?")
         params_ret.append(1 if is_mock else 0)
 
+    # Max price filter in SQL (applied before LIMIT)
+    price_cond = ""
+    price_params: list = []
+    if max_price_eur is not None:
+        price_cond = "AND (o.price_eur + r.price_eur) <= ?"
+        price_params = [max_price_eur]
+
     # Combine params strictly in the order of SQL placeholders:
-    # 1. conditions_out params, 2. conditions_ret params, 3. min_nights, 4. max_nights
-    params = params_out + params_ret + [min_nights, max_nights]
+    # 1. conditions_out params, 2. conditions_ret params, 3. min_nights, 4. max_nights, 5. max_price
+    params = params_out + params_ret + [min_nights, max_nights] + price_params
 
     origin_join = (
         ""  # flexible: already filtered in WHERE
@@ -181,8 +194,9 @@ def match_roundtrips(
           AND {' AND '.join(conditions_ret)}
           AND CAST(julianday(r.flight_date) - julianday(o.flight_date) AS INTEGER) >= ?
           AND CAST(julianday(r.flight_date) - julianday(o.flight_date) AS INTEGER) <= ?
+          {price_cond}
         ORDER BY total_eur ASC
-        LIMIT 500
+        LIMIT 5000
     """
 
     cur = conn.execute(sql, params)
@@ -214,10 +228,6 @@ def match_roundtrips(
                 valid_rows.append(r)
         rows = valid_rows
 
-    # Post-SQL filters: Price cap
-    if max_price_eur is not None:
-        rows = [r for r in rows if r["total_eur"] <= max_price_eur]
-
     # Post-SQL filters: Airlines
     if airlines_filter:
         lower_filters = [a.lower() for a in airlines_filter]
@@ -230,5 +240,18 @@ def match_roundtrips(
                 for af in lower_filters
             )
         ]
+
+    # Deduplicate by route/flight signature (keep cheapest record) and take top 500
+    seen: dict[tuple, dict] = {}
+    for r in rows:
+        key = (
+            r["out_orig"], r["out_dest"], r["out_date"],
+            r.get("out_dep_time", ""), r.get("out_flight_no", ""),
+            r["ret_orig"], r["ret_dest"], r["ret_date"],
+            r.get("ret_dep_time", ""), r.get("ret_flight_no", ""),
+        )
+        if key not in seen or r["total_eur"] < seen[key]["total_eur"]:
+            seen[key] = r
+    rows = sorted(seen.values(), key=lambda x: x["total_eur"])[:500]
 
     return rows

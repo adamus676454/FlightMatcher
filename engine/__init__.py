@@ -1,1 +1,1 @@
-# engine/__init__.py
+# FlightMatcher — engine package

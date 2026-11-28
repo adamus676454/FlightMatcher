@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Probe Kiwi MCP server to discover protocol and tool schemas."""
+"""FlightMatcher — Probe Kiwi MCP server to discover protocol and tool schemas."""
 import requests
 import json
 
@@ -20,7 +20,7 @@ init_payload = {
     "params": {
         "protocolVersion": "2025-03-26",
         "capabilities": {},
-        "clientInfo": {"name": "azair-extended", "version": "0.1.0"}
+        "clientInfo": {"name": "flightmatcher", "version": "0.1.0"}
     }
 }
 resp = session.post(MCP_URL, json=init_payload, timeout=15)

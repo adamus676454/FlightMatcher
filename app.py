@@ -1,7 +1,8 @@
 """
-app.py – AZair Extended – Streamlit UI.
+FlightMatcher — Local Multi-Engine Flight Search, Kiwi MCP & SerpApi Google Flights SQLite Matcher
 
-Compact AZair-style layout with 3 search tabs.
+Compact multi-engine layout with 2 search tabs (Kiwi MCP Flexible & Exact + SQL Matcher)
+and an expandable Read-Only SQLite SQL Console.
 DEFAULT: MOCK_MODE = True (zero real HTTP requests).
 """
 
@@ -12,28 +13,24 @@ import os
 import random
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 import streamlit as st
-import streamlit.components.v1 as components
 from dotenv import load_dotenv
 
 from config import (
     AIRPORT_CITY_NAMES,
     CURRENCY,
-    DEFAULT_CACHE_TTL_HOURS,
     DESTINATION_REGIONS,
-    EXPLORE_KGMID,
     METRO_GROUPS,
     ORIGIN_GROUPS,
+    expand_with_metro_siblings,
     get_city_name,
-    get_metro_group,
 )
 from engine import db, safety
 from engine.matcher import match_roundtrips
 from providers.mock_provider import (
-    generate_mock_explore,
     generate_mock_flights,
     generate_mock_kiwi_flights,
 )
@@ -49,13 +46,13 @@ SERPAPI_API_KEY = os.getenv("SERPAPI_API_KEY", "")
 # Page config
 # ---------------------------------------------------------------------------
 st.set_page_config(
-    page_title="AZair Extended – Flight Search Radar",
+    page_title="FlightMatcher — Multi-Engine Flight Search & SQL Matcher",
     page_icon=None,
     layout="wide",
 )
 
 # ---------------------------------------------------------------------------
-# Modern SaaS Slate & Blue CSS (AZair Extended)
+# Modern SaaS Slate & Blue CSS (FlightMatcher)
 # ---------------------------------------------------------------------------
 st.markdown("""
 <style>
@@ -175,7 +172,7 @@ st.markdown("""
 
 
 # ---------------------------------------------------------------------------
-# Weekday & Month Constants and Index Maps
+# Weekday Constants and Index Maps
 # ---------------------------------------------------------------------------
 WEEKDAYS_PL = ["Pn", "Wt", "Śr", "Cz", "Pt", "Sb", "Nd"]
 WEEKDAYS_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -186,45 +183,8 @@ WEEKDAY_INDEX_MAP = {
 }
 WEEKDAY_MAP = {0: "Pn", 1: "Wt", 2: "Śr", 3: "Cz", 4: "Pt", 5: "Sb", 6: "Nd"}
 
-MONTHS_PL = ["Sty", "Lut", "Mar", "Kwi", "Maj", "Cze", "Lip", "Sie", "Wrz", "Paź", "Lis", "Gru"]
-MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-MONTH_NAMES_PL = MONTHS_PL
-MONTH_NAMES_EN = MONTHS_EN
-
 # ---------------------------------------------------------------------------
-# Country & Duration Localization Maps
-# ---------------------------------------------------------------------------
-COUNTRY_EN_MAP = {
-    "Włochy": "Italy",
-    "Hiszpania": "Spain",
-    "Portugalia": "Portugal",
-    "Grecja": "Greece",
-    "Chorwacja": "Croatia",
-    "Albania": "Albania",
-    "Czarnogóra": "Montenegro",
-    "Cypr": "Cyprus",
-    "Malta": "Malta",
-    "Bułgaria": "Bulgaria",
-    "Turcja": "Turkey",
-    "Gruzja": "Georgia",
-    "Armenia": "Armenia",
-    "Azerbejdżan": "Azerbaijan",
-    "Maroko": "Morocco",
-    "Tunezja": "Tunisia",
-    "Jordania": "Jordan",
-    "Izrael": "Israel",
-    "Egipt": "Egypt",
-    "Zjednoczone Emiraty Arabskie": "United Arab Emirates",
-    "Arabia Saudyjska": "Saudi Arabia",
-    "Oman": "Oman",
-    "Europa Południowa": "Southern Europe",
-}
-
-DUR_LABELS_EN = {"3": "Weekend (3 days)", "7": "1 week (7 days)", "14": "2 weeks (14 days)"}
-DUR_LABELS_PL = {"3": "Weekend (3 dni)", "7": "1 tydzień (7 dni)", "8": "8 dni", "14": "2 tygodnie (14 dni)"}
-
-# ---------------------------------------------------------------------------
-# Localized City Names Map
+# Localized City Names Map (only entries differing between PL and EN)
 # ---------------------------------------------------------------------------
 CITY_PL_TO_EN = {
     "Kraków": "Krakow",
@@ -243,127 +203,52 @@ CITY_PL_TO_EN = {
     "Mediolan Linate": "Milan Linate",
     "Wenecja Marco Polo": "Venice Marco Polo",
     "Wenecja Treviso": "Venice Treviso",
-    "Bolonia": "Bologna",
     "Turyn": "Turin",
     "Werona": "Verona",
     "Genua": "Genoa",
     "Triest": "Trieste",
-    "Rimini": "Rimini",
     "Rzym Fiumicino": "Rome Fiumicino",
     "Rzym Ciampino": "Rome Ciampino",
     "Neapol": "Naples",
-    "Bari": "Bari",
-    "Brindisi": "Brindisi",
-    "Pescara": "Pescara",
     "Piza": "Pisa",
-    "Perugia": "Perugia",
-    "Lamezia Terme": "Lamezia Terme",
-    "Salerno": "Salerno",
     "Katania": "Catania",
-    "Comiso": "Comiso",
-    "Palermo": "Palermo",
-    "Trapani": "Trapani",
-    "Cagliari": "Cagliari",
-    "Alghero": "Alghero",
-    "Olbia": "Olbia",
-    "Lampedusa": "Lampedusa",
-    "Barcelona El Prat": "Barcelona El Prat",
-    "Barcelona Girona": "Barcelona Girona",
-    "Barcelona Reus": "Barcelona Reus",
     "Madryt": "Madrid",
-    "Malaga": "Malaga",
-    "Alicante": "Alicante",
     "Walencja": "Valencia",
     "Sewilla": "Seville",
-    "Almeria": "Almeria",
-    "Murcia": "Murcia",
-    "Castellón": "Castellon",
-    "Santander": "Santander",
     "Saragossa": "Zaragoza",
-    "Bilbao": "Bilbao",
     "Oviedo/Asturia": "Oviedo/Asturias",
-    "Santiago de Compostela": "Santiago de Compostela",
-    "Palma de Mallorca": "Palma de Mallorca",
-    "Ibiza": "Ibiza",
-    "Menorca": "Menorca",
     "Teneryfa Południe": "Tenerife South",
     "Teneryfa Północ": "Tenerife North",
-    "Gran Canaria": "Gran Canaria",
-    "Lanzarote": "Lanzarote",
-    "Fuerteventura": "Fuerteventura",
-    "La Palma": "La Palma",
     "Lizbona": "Lisbon",
-    "Porto": "Porto",
-    "Faro": "Faro",
     "Madera Funchal": "Madeira Funchal",
     "Azory Ponta Delgada": "Azores Ponta Delgada",
     "Nicea": "Nice",
     "Marsylia": "Marseille",
-    "Montpellier": "Montpellier",
     "Tuluza": "Toulouse",
     "Béziers": "Beziers",
-    "Perpignan": "Perpignan",
-    "Biarritz": "Biarritz",
     "Figari (Korsyka)": "Figari (Corsica)",
     "Bastia (Korsyka)": "Bastia (Corsica)",
     "Ateny": "Athens",
     "Saloniki": "Thessaloniki",
-    "Preveza/Lefkada": "Preveza/Lefkada",
     "Wolos": "Volos",
-    "Kalamata": "Kalamata",
-    "Patras/Araxos": "Patras/Araxos",
     "Chania (Kreta)": "Chania (Crete)",
     "Heraklion (Kreta)": "Heraklion (Crete)",
     "Rodos": "Rhodes",
     "Korfu": "Corfu",
-    "Zakynthos": "Zakynthos",
-    "Kos": "Kos",
-    "Santorini": "Santorini",
-    "Mykonos": "Mykonos",
-    "Kefalonia": "Kefalonia",
-    "Skiathos": "Skiathos",
-    "Lesbos": "Lesbos",
-    "Samos": "Samos",
     "Pafos": "Paphos",
     "Larnaka": "Larnaca",
-    "Malta": "Malta",
-    "Zadar": "Zadar",
-    "Split": "Split",
     "Dubrownik": "Dubrovnik",
-    "Pula": "Pula",
-    "Rijeka": "Rijeka",
     "Zagrzeb": "Zagreb",
-    "Podgorica": "Podgorica",
-    "Tivat": "Tivat",
     "Lublana": "Ljubljana",
-    "Tirana": "Tirana",
-    "Skopje": "Skopje",
-    "Ohrid": "Ohrid",
     "Sarajewo": "Sarajevo",
-    "Banja Luka": "Banja Luka",
-    "Tuzla": "Tuzla",
     "Prisztina": "Pristina",
-    "Sofia": "Sofia",
-    "Burgas": "Burgas",
     "Warna": "Varna",
     "Płowdiw": "Plovdiv",
     "Bukareszt": "Bucharest",
     "Konstanca": "Constanta",
     "Stambuł Sabiha": "Istanbul Sabiha",
     "Stambuł": "Istanbul",
-    "Antalya": "Antalya",
-    "Dalaman": "Dalaman",
-    "Bodrum": "Bodrum",
-    "Izmir": "Izmir",
-    "Ankara": "Ankara",
-    "Gaziantep": "Gaziantep",
-    "Trabzon": "Trabzon",
-    "Kutaisi": "Kutaisi",
-    "Tbilisi": "Tbilisi",
-    "Batumi": "Batumi",
     "Erywań": "Yerevan",
-    "Baku": "Baku",
-    "Amman": "Amman",
     "Akaba": "Aqaba",
     "Tel Awiw": "Tel Aviv",
     "Bejrut": "Beirut",
@@ -371,44 +256,23 @@ CITY_PL_TO_EN = {
     "Dubaj": "Dubai",
     "Dubaj Al Maktoum": "Dubai Al Maktoum",
     "Szardża": "Sharjah",
-    "Doha": "Doha",
     "Kuwejt": "Kuwait",
     "Bahrajn": "Bahrain",
     "Maskat": "Muscat",
     "Rijad": "Riyadh",
     "Dżudda": "Jeddah",
-    "Dammam": "Dammam",
-    "Salalah": "Salalah",
-    "Hurghada": "Hurghada",
-    "Sharm el-Sheikh": "Sharm el-Sheikh",
     "Sfinks (Kair)": "Sphinx (Cairo)",
     "Kair": "Cairo",
-    "Marsa Alam": "Marsa Alam",
     "Marrakesz": "Marrakesh",
-    "Agadir": "Agadir",
-    "Fez": "Fez",
     "Tanger": "Tangier",
-    "Rabat": "Rabat",
-    "Nador": "Nador",
-    "Oudja": "Oujda",
-    "Essaouira": "Essaouira",
-    "Casablanca": "Casablanca",
-    "Tetouan": "Tetouan",
-    "Tunis": "Tunis",
-    "Monastir": "Monastir",
     "Dżerba": "Djerba",
-    "Enfidha": "Enfidha",
     "Algier": "Algiers",
-    "Oran": "Oran",
     "Łódź": "Lodz",
     "Szczecin": "Szczecin",
-    "Bydgoszcz": "Bydgoszcz",
     "Lublin": "Lublin",
-    "Olsztyn-Mazury": "Olsztyn-Mazury",
     "Zielona Góra": "Zielona Gora",
     "Warszawa Radom": "Warsaw Radom",
     "Praga": "Prague",
-    "Berlin": "Berlin",
     "Koszyce": "Kosice",
     "Wilno": "Vilnius",
     "Kowno": "Kaunas",
@@ -417,6 +281,7 @@ CITY_PL_TO_EN = {
     "Paryż CDG": "Paris CDG",
     "Paryż Orly": "Paris Orly",
     "Bruksela Charleroi": "Brussels Charleroi",
+    "Bruksela Zaventem": "Brussels Zaventem",
     "Bazylea": "Basel",
     "Genewa": "Geneva",
     "Zurych": "Zurich",
@@ -446,7 +311,7 @@ def get_localized_city_name(code_or_name: str) -> str:
 # ---------------------------------------------------------------------------
 UI_TEXT = {
     "EN": {
-        "page_title": "AZair Extended – Flight Search Radar",
+        "page_title": "FlightMatcher — Multi-Engine Flight Search & SQL Matcher",
         "header_subtitle": "Flexible low-cost flight radar & SQLite cache",
         "mode_mock": "Mode: Mock Data (MOCK)",
         "mode_live": "Mode: LIVE API",
@@ -463,10 +328,8 @@ UI_TEXT = {
         "set_api_key": "Set SERPAPI_API_KEY.",
         "currency": "Currency",
         "limit": "Limit",
-        "tab_a": "Tab A: Explore Radar",
         "tab_b": "1. Kiwi MCP Flexible",
         "tab_c": "2. Exact + SQL Matcher",
-        "tab_a_sub": "SerpApi google_travel_explore – cheap destinations from selected airport / country",
         "tab_b_sub": "Kiwi MCP Streamable HTTP – flexible date & stay ranges with return date bounds",
         "tab_c_sub": "SerpApi google_flights + local SQL Matcher – date ranges FROM–TO, min/max nights",
         "from": "From",
@@ -475,10 +338,6 @@ UI_TEXT = {
         "airports": "Airports",
         "airports_label": "Airports",
         "manual_iata": "Manual (IATA)",
-        "target_country": "Target country",
-        "dest_country": "Target country",
-        "dep_month": "Departure month",
-        "duration": "Duration",
         "direct_only": "Direct only",
         "source": "Source",
         "region": "Region",
@@ -516,13 +375,14 @@ UI_TEXT = {
         "col_filter_title": "Column Value Extractor (e.g. filter only BCN, CTA in any column)",
         "col_filter_select_cols": "Select columns to filter by specific values",
         "sql_expander_title": "SQLite Cache Database — Interactive SQL Console & Quick Filters (click to expand)",
-        "sql_caption": "Control the table using presets or enter your own SQL query (available tables: `flights`, `query_cache`).",
+        "sql_caption": "Control the table using presets or enter your own SQL query (available tables: `flights`, `query_cache`, `price_history`).",
         "sql_editor_label": "SQL Query (SELECT / WITH / PRAGMA only — press Ctrl+Enter to run):",
         "sql_rows_displayed": "Rows displayed:",
         "preset_all_live": "All LIVE flights (cheapest first)",
         "preset_direct_100": "Direct LIVE <= 100 EUR",
         "preset_oneway_matcher": "One-Way Combos (SQL JOIN Matcher from whole DB)",
         "preset_price_stats": "Route Price Stats (MIN / AVG / MAX)",
+        "preset_price_history": "Price History & Changes (price_history)",
         "preset_query_history": "Query History (query_cache table)",
         "preset_all_records": "All Records (including MOCK)",
         "col_total_eur": "Total (€)",
@@ -534,16 +394,13 @@ UI_TEXT = {
         "mode": "Mode",
         "mode_oneway": "One-Way + Matcher",
         "mode_rt": "Round-Trip",
-        "dur_weekend": "Weekend (3)",
-        "dur_1week": "1 week (7)",
-        "dur_2weeks": "2 weeks (14)",
         "offers": "offers",
         "combos": "combos (SQL Matcher)",
         "results": "results",
-        "footer_info": "AZair Extended v0.2",
+        "footer_info": "FlightMatcher v0.2",
     },
     "PL": {
-        "page_title": "AZair Extended – Radar Tanich Lotów",
+        "page_title": "FlightMatcher — Multi-Engine Flight Search & SQL Matcher",
         "header_subtitle": "Elastyczny radar tanich lotów i pamięć podręczna SQLite",
         "mode_mock": "Tryb: Dane testowe (MOCK)",
         "mode_live": "Tryb: LIVE API",
@@ -560,10 +417,8 @@ UI_TEXT = {
         "set_api_key": "Ustaw SERPAPI_API_KEY.",
         "currency": "Waluta",
         "limit": "Limit",
-        "tab_a": "Tab A: Explore Radar",
         "tab_b": "1. Kiwi MCP Elastyczne",
         "tab_c": "2. Exact + SQL Matcher",
-        "tab_a_sub": "SerpApi google_travel_explore – tanie kierunki z wybranego lotniska / kraju",
         "tab_b_sub": "Kiwi MCP Streamable HTTP – elastyczne zakresy dat i pobytu z ograniczeniem daty powrotu",
         "tab_c_sub": "SerpApi google_flights + lokalny SQL Matcher – zakresy dat OD–DO, min/maks nocy",
         "from": "Skąd",
@@ -572,10 +427,6 @@ UI_TEXT = {
         "airports": "Lotniska",
         "airports_label": "Lotniska",
         "manual_iata": "Ręcznie (IATA)",
-        "target_country": "Kraj docelowy",
-        "dest_country": "Kraj docelowy",
-        "dep_month": "Miesiąc wylotu",
-        "duration": "Długość",
         "direct_only": "Bezpośrednie",
         "source": "Źródło",
         "region": "Region",
@@ -613,13 +464,14 @@ UI_TEXT = {
         "col_filter_title": "Wyodrębnij wartości w kolumnach (np. tylko BCN, CTA w dowolnej kolumnie)",
         "col_filter_select_cols": "Wybierz kolumny do filtrowania",
         "sql_expander_title": "Baza Cache SQLite — Interaktywna Konsola SQL i Szybkie Filtry (kliknij, aby rozwinąć)",
-        "sql_caption": "Steruj tabelą za pomocą przycisków lub wpisz własne zapytanie SQL (dostępne tabele: `flights`, `query_cache`).",
+        "sql_caption": "Steruj tabelą za pomocą przycisków lub wpisz własne zapytanie SQL (dostępne tabele: `flights`, `query_cache`, `price_history`).",
         "sql_editor_label": "Zapytanie SQL (tylko SELECT / WITH / PRAGMA — zatwierdź Ctrl+Enter):",
         "sql_rows_displayed": "Wyświetlono wierszy:",
         "preset_all_live": "Wszystkie loty LIVE (od najtańszych)",
         "preset_direct_100": "Bezpośrednie LIVE <= 100 EUR",
         "preset_oneway_matcher": "Składaki One-Way (SQL JOIN Matcher z całej bazy)",
         "preset_price_stats": "Statystyki cen wg trasy (MIN / AVG / MAX)",
+        "preset_price_history": "Historia zmian cen (price_history)",
         "preset_query_history": "Historia zapytań (tabela query_cache)",
         "preset_all_records": "Wszystkie rekordy (łącznie z MOCK)",
         "col_total_eur": "Total (€)",
@@ -631,13 +483,10 @@ UI_TEXT = {
         "mode": "Tryb",
         "mode_oneway": "One-Way + Matcher",
         "mode_rt": "Round-Trip",
-        "dur_weekend": "Weekend (3)",
-        "dur_1week": "1 tydzień (7)",
-        "dur_2weeks": "2 tygodnie (14)",
         "offers": "ofert",
         "combos": "kombinacji (SQL Matcher)",
         "results": "wyników",
-        "footer_info": "AZair Extended v0.2",
+        "footer_info": "FlightMatcher v0.2",
     },
 }
 
@@ -645,14 +494,6 @@ UI_TEXT = {
 def t(key: str) -> str:
     lang = st.session_state.get("lang", "EN")
     return UI_TEXT.get(lang, UI_TEXT["EN"]).get(key, key)
-
-
-def current_weekdays() -> list[str]:
-    return WEEKDAYS_EN if st.session_state.get("lang", "EN") == "EN" else WEEKDAYS_PL
-
-
-def current_months() -> list[str]:
-    return MONTH_NAMES_EN if st.session_state.get("lang", "EN") == "EN" else MONTH_NAMES_PL
 
 
 # ---------------------------------------------------------------------------
@@ -663,7 +504,6 @@ def _init_state():
         "search_running": False,
         "dry_run_result": None,
         "search_results": None,
-        "explore_results": None,
         "kiwi_results": None,
         "exact_results": None,
         "mock_mode": True,
@@ -676,13 +516,12 @@ def _init_state():
 
 def _inject_calendar_locale_sync(lang: str) -> None:
     """Synchronize BaseWeb date_input calendar popups with the selected UI language (EN or PL)."""
-    components.html(
-        f"""
+    html_code = f"""
         <script>
         (function() {{
             const pWin = window.parent;
             const pDoc = pWin.document;
-            pWin._azairTargetLang = "{lang}";
+            pWin._fmTargetLang = "{lang}";
             pDoc.documentElement.lang = "{lang}" === "EN" ? "en" : "pl";
 
             if (!pWin._origDateTimeFormat) {{
@@ -690,7 +529,7 @@ def _inject_calendar_locale_sync(lang: str) -> None:
             }}
             const OrigDTF = pWin._origDateTimeFormat;
             function PatchedDTF(locales, options) {{
-                const loc = pWin._azairTargetLang === "EN" ? "en-US" : "pl-PL";
+                const loc = pWin._fmTargetLang === "EN" ? "en-US" : "pl-PL";
                 return new OrigDTF(loc, options);
             }}
             PatchedDTF.prototype = OrigDTF.prototype;
@@ -739,7 +578,7 @@ def _inject_calendar_locale_sync(lang: str) -> None:
             }};
 
             function translateCalendarRoot(root) {{
-                const curLang = pWin._azairTargetLang || "EN";
+                const curLang = pWin._fmTargetLang || "EN";
                 const monthRules = curLang === "EN" ? plToEnMonths : enToPlMonths;
                 const dayMap = curLang === "EN" ? plToEnDays : enToPlDays;
 
@@ -769,31 +608,40 @@ def _inject_calendar_locale_sync(lang: str) -> None:
                 roots.forEach(translateCalendarRoot);
             }}
 
-            if (pWin._azairCalObserver) {{
-                pWin._azairCalObserver.disconnect();
+            if (pWin._fmCalObserver) {{
+                pWin._fmCalObserver.disconnect();
             }}
-            pWin._azairCalObserver = new MutationObserver(() => {{
+            pWin._fmCalObserver = new MutationObserver(() => {{
                 scanPopovers();
                 setTimeout(scanPopovers, 30);
                 setTimeout(scanPopovers, 100);
             }});
-            pWin._azairCalObserver.observe(pDoc.body, {{
+            pWin._fmCalObserver.observe(pDoc.body, {{
                 childList: true,
                 subtree: true,
                 characterData: true
             }});
 
-            if (pWin._azairCalInterval) {{
-                clearInterval(pWin._azairCalInterval);
+            if (pWin._fmCalInterval) {{
+                clearInterval(pWin._fmCalInterval);
             }}
-            pWin._azairCalInterval = setInterval(scanPopovers, 100);
+            pWin._fmCalInterval = setInterval(scanPopovers, 100);
             scanPopovers();
         }})();
         </script>
-        """,
-        height=0,
-        width=0,
-    )
+    """
+    html_renderer = getattr(st, "iframe", None)
+    if html_renderer is not None:
+        try:
+            html_renderer(html_code, height=0)
+        except Exception:
+            html_renderer(html_code, height=1)
+    else:
+        try:
+            import streamlit.components.v1 as components
+            components.html(html_code, height=0)
+        except Exception:
+            pass
 
 
 _init_state()
@@ -803,7 +651,7 @@ _init_state()
 # ---------------------------------------------------------------------------
 hdr_col1, hdr_col2, hdr_col3, hdr_col4 = st.columns([3.5, 2, 2, 1.5])
 with hdr_col1:
-    st.markdown("## AZair Extended")
+    st.markdown("### ✈️ FlightMatcher — Multi-Engine Flight Search & SQL Matcher")
 with hdr_col2:
     mock_toggle = st.toggle(t("lock_mock"), value=st.session_state.mock_mode, key="mock_toggle_main")
     st.session_state.mock_mode = mock_toggle
@@ -824,6 +672,13 @@ with hdr_col4:
     st.session_state.lang = lang_choice
 
 _inject_calendar_locale_sync(st.session_state.get("lang", "EN"))
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _get_cached_serpapi_account(api_key: str, is_mock: bool) -> dict:
+    """Cache SerpApi account check for 120s to prevent HTTP calls on every UI rerun."""
+    return safety.check_serpapi_account(api_key)
+
 
 # ---------------------------------------------------------------------------
 # Sidebar – settings
@@ -854,10 +709,12 @@ with st.sidebar:
         help="72h (3 days) recommended to preserve multi-session searches without wasting API quota.",
     )
 
-    if st.button(t("clear_cache"), use_container_width=True):
+    if st.button(t("clear_cache"), width="stretch"):
         conn = db.get_connection()
-        db.clear_cache(conn)
-        conn.close()
+        try:
+            db.clear_cache(conn)
+        finally:
+            conn.close()
         st.success(t("cache_cleared"))
 
     st.divider()
@@ -869,7 +726,7 @@ with st.sidebar:
     effective_api_key = serpapi_key_input or SERPAPI_API_KEY
 
     if effective_api_key:
-        account = safety.check_serpapi_account(effective_api_key)
+        account = _get_cached_serpapi_account(effective_api_key, st.session_state.mock_mode)
         left = account.get("plan_searches_left", "?")
         st.metric(t("searches_left"), left)
     else:
@@ -961,18 +818,47 @@ def get_column_config() -> dict:
         "Cena EUR": st.column_config.NumberColumn("Cena EUR" if is_pl else "Price EUR", format="%.2f €"),
         "Nights": st.column_config.NumberColumn("Noce" if is_pl else "Nights", format="%d"),
         "Stops": st.column_config.NumberColumn("Przesiadki" if is_pl else "Stops", format="%d"),
+        "Age": st.column_config.TextColumn("Wiek" if is_pl else "Age"),
     }
 
 
-# Backwards compatibility reference
-MAIN_TABLE_COLUMN_CONFIG = {
-    "Total EUR": st.column_config.NumberColumn("Total (€)", format="%.2f €"),
-    "Out EUR": st.column_config.NumberColumn("Outbound (€)", format="%.2f €"),
-    "Ret EUR": st.column_config.NumberColumn("Return (€)", format="%.2f €"),
-    "Cena EUR": st.column_config.NumberColumn("Price (€)", format="%.2f €"),
-    "Nights": st.column_config.NumberColumn("Nights", format="%d"),
-    "Stops": st.column_config.NumberColumn("Stops", format="%d"),
-}
+def _format_carrier(airline: str, flight_no: str) -> str:
+    """Format carrier and flight number without duplicating airline name."""
+    airline = (airline or "").strip()
+    flight_no = (flight_no or "").strip()
+    if not airline:
+        return flight_no
+    if not flight_no:
+        return airline
+    if flight_no.lower().startswith(airline.lower()):
+        return flight_no
+    return f"{airline} {flight_no}".strip()
+
+
+def _format_age(fetched_at_str: str | None) -> str:
+    """Parse ISO timestamp UTC and return concise age relative to current UTC time."""
+    if not fetched_at_str:
+        return ""
+    try:
+        dt = datetime.fromisoformat(fetched_at_str)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        diff = datetime.now(timezone.utc) - dt
+        total_seconds = int(diff.total_seconds())
+        if total_seconds < 0:
+            return "<1m"
+        mins = total_seconds // 60
+        if mins < 1:
+            return "<1m"
+        if mins < 60:
+            return f"{mins}m"
+        hours = mins // 60
+        if hours < 24:
+            return f"{hours}h"
+        days = hours // 24
+        return f"{days}d"
+    except Exception:
+        return ""
 
 
 # ---------------------------------------------------------------------------
@@ -984,19 +870,22 @@ def _format_matched_results(rows: list[dict]) -> pd.DataFrame:
     records = []
     for r in rows:
         mock_flag = " [MOCK]" if r.get("is_mock") else ""
+        fetched_candidates = [r[k] for k in ("out_fetched_at", "ret_fetched_at") if r.get(k)]
+        oldest_fetched = min(fetched_candidates) if fetched_candidates else None
         records.append({
             "Total EUR": round(float(r["total_eur"]), 2),
             "Out EUR": round(float(r["price_out_eur"]), 2),
             "Ret EUR": round(float(r["price_ret_eur"]), 2),
             "Outbound": f"{r['out_orig']}->{r['out_dest']}",
             "Out Date": f"{r['out_date']} {r.get('out_dep_time', '')}".strip(),
-            "Out Airline": f"{r.get('out_airline', '')} {r.get('out_flight_no', '')}".strip(),
+            "Out Airline": _format_carrier(r.get("out_airline", ""), r.get("out_flight_no", "")),
             "Return": f"{r['ret_orig']}->{r['ret_dest']}",
             "Ret Date": f"{r['ret_date']} {r.get('ret_dep_time', '')}".strip(),
-            "Ret Airline": f"{r.get('ret_airline', '')} {r.get('ret_flight_no', '')}".strip(),
+            "Ret Airline": _format_carrier(r.get("ret_airline", ""), r.get("ret_flight_no", "")),
             "Nights": int(r["nights"]) if r.get("nights") is not None else None,
             "Stops": f"{r.get('out_stops', 0)}+{r.get('ret_stops', 0)}",
             "Source": f"{r.get('out_provider', '')}{mock_flag}",
+            "Age": _format_age(oldest_fetched),
         })
     return pd.DataFrame(records)
 
@@ -1029,30 +918,26 @@ def _format_kiwi_results(rows: list[dict]) -> pd.DataFrame:
             "Total EUR": total_price,
             "Outbound": f"{r.get('orig_airport', '')}->{r.get('dest_airport', '')}",
             "Out Date": f"{out_d} {out_dep}".strip(),
-            "Out Airline": f"{out_airline} {out_fno}".strip(),
+            "Out Airline": _format_carrier(out_airline, out_fno),
             "Return": f"{ret_orig}->{ret_dest}",
             "Ret Date": f"{ret_d} {ret_dep}".strip(),
-            "Ret Airline": f"{ret_airline} {ret_fno}".strip(),
+            "Ret Airline": _format_carrier(ret_airline, ret_fno),
             "Nights": int(r["nights"]) if r.get("nights") not in (None, "?") else None,
             "Stops": int(r.get("stops", 0)) if isinstance(r.get("stops"), (int, float)) else r.get("stops", 0),
             "Source": f"Kiwi{mock_flag}",
+            "Age": _format_age(r.get("fetched_at")),
         }
         if out_price is not None:
             rec["Out EUR"] = out_price
         if ret_price is not None:
             rec["Ret EUR"] = ret_price
 
-        # Do NOT add "Book"
         records.append(rec)
     return pd.DataFrame(records)
 
 
 def _apply_column_value_extractor(df: pd.DataFrame, key_prefix: str) -> pd.DataFrame:
-    """
-    Pozwala wybrać jedną lub więcej kolumn i wyodrębnić z nich tylko wskazane wartości
-    (np. dest_airport -> ['BCN', 'CTA'] lub Outbound -> ['KRK->BCN', 'KTW->CTA']).
-    Działa dla wszystkich kolumn tabeli.
-    """
+    """Pozwala wybrać jedną lub więcej kolumn i wyodrębnić z nich tylko wskazane wartości."""
     if df.empty:
         return df
     with st.expander(t("col_filter_title"), expanded=False):
@@ -1203,7 +1088,7 @@ def _apply_local_filters(df: pd.DataFrame, key_prefix: str) -> pd.DataFrame:
     avail_airports: set[str] = set()
     if "Outbound" in df.columns:
         for val in df["Outbound"].dropna():
-            parts = str(val).split("->")
+            parts = str(val).replace("→", "->").split("->")
             if len(parts) == 2:
                 avail_airports.add(parts[1].strip())
     if "dest_airport" in df.columns:
@@ -1343,6 +1228,8 @@ def _filter_rows_by_unified_schedule(
     max_nights: int | None = None,
     out_weekdays: list[str] | None = None,
     ret_weekdays: list[str] | None = None,
+    direct_only: bool = False,
+    max_price_eur: float | None = None,
 ) -> list[dict]:
     """Filter flight dicts across all tabs by unified schedule parameters."""
     if not rows:
@@ -1353,6 +1240,23 @@ def _filter_rows_by_unified_schedule(
     allowed_ret_indices = {WEEKDAY_INDEX_MAP[w] for w in ret_weekdays if w in WEEKDAY_INDEX_MAP} if ret_weekdays else None
 
     for r in rows:
+        if direct_only:
+            stops = r.get("stops", 0)
+            ret_stops = r.get("return_stops", 0)
+            try:
+                if int(stops) > 0 or int(ret_stops) > 0:
+                    continue
+            except (ValueError, TypeError):
+                pass
+
+        if max_price_eur is not None and max_price_eur > 0:
+            try:
+                price = float(r.get("price_eur") if r.get("price_eur") is not None else r.get("total_eur", 0))
+                if price > max_price_eur:
+                    continue
+            except (ValueError, TypeError):
+                pass
+
         out_d_str = r.get("outbound_date") or r.get("out_date") or r.get("flight_date") or ""
         ret_d_str = r.get("return_date") or r.get("ret_date") or ""
 
@@ -1431,11 +1335,7 @@ def _sync_weekdays_with_date_range(
     wd_state_key: str,
     prev_range_key: str,
 ) -> None:
-    """Auto-update weekday multiselect when date range changes.
-    If range is 1..6 days (< 7 days), select only weekdays present in [d_from, d_to].
-    If range is >= 7 days, select all 7 weekdays.
-    Only triggers when (d_from, d_to) changes so manual user unchecking is preserved!
-    """
+    """Auto-update weekday multiselect when date range changes."""
     if not d_from or not d_to:
         return
     if wd_state_key not in st.session_state:
@@ -1445,7 +1345,7 @@ def _sync_weekdays_with_date_range(
     if st.session_state.get(prev_range_key) != cur_range:
         st.session_state[prev_range_key] = cur_range
         span_days = (d_to - d_from).days
-        if 0 <= span_days < 6:  # 1 to 6 days inclusive (shorter than a 7-day week)
+        if 0 <= span_days < 6:  # 1 to 6 days inclusive
             present_wds = set()
             curr = d_from
             while curr <= d_to:
@@ -1454,6 +1354,43 @@ def _sync_weekdays_with_date_range(
             st.session_state[wd_state_key] = [w for w in WEEKDAYS_PL if w in present_wds]
         elif span_days >= 6:
             st.session_state[wd_state_key] = list(WEEKDAYS_PL)
+
+
+def _validate_schedule_inputs(
+    dep_from,
+    dep_to,
+    ret_from,
+    ret_to,
+    nmin: int,
+    nmax: int,
+) -> str | None:
+    """Validate schedule input logic. Returns error message or None."""
+    is_pl = st.session_state.get("lang", "EN") == "PL"
+    if dep_to < dep_from:
+        return (
+            "Data 'Wylot DO' nie może być wcześniejsza niż 'Wylot OD'."
+            if is_pl
+            else "Departure 'TO' date cannot be earlier than 'FROM' date."
+        )
+    if ret_to < ret_from:
+        return (
+            "Data 'Powrót DO' nie może być wcześniejsza niż 'Powrót OD'."
+            if is_pl
+            else "Return 'TO' date cannot be earlier than 'FROM' date."
+        )
+    if ret_to < dep_from:
+        return (
+            "Data 'Powrót DO' nie może być wcześniejsza niż 'Wylot OD'."
+            if is_pl
+            else "Return 'TO' date cannot be earlier than Departure 'FROM' date."
+        )
+    if nmin > nmax:
+        return (
+            "Minimalna liczba nocy nie może być większa niż maksymalna."
+            if is_pl
+            else "Minimum nights cannot be greater than maximum nights."
+        )
+    return None
 
 
 # =========================================================================
@@ -1547,72 +1484,97 @@ with tab_kiwi:
 
         kb_b1, kb_b2, kb_b3 = st.columns([2, 2, 2])
         with kb_b1:
-            kiwi_dryrun = st.button(t("btn_dryrun"), key="kb_dr", use_container_width=True)
+            kiwi_dryrun = st.button(t("btn_dryrun"), key="kb_dr", width="stretch")
         with kb_b2:
-            kiwi_exec = st.button(t("btn_search"), key="kb_ex", use_container_width=True,
+            kiwi_exec = st.button(t("btn_search"), key="kb_ex", width="stretch",
                                    disabled=st.session_state.search_running, type="primary")
         with kb_b3:
-            kiwi_load_sql = st.button(t("btn_load_sql"), key="kb_load_sql", use_container_width=True)
+            kiwi_load_sql = st.button(t("btn_load_sql"), key="kb_load_sql", width="stretch")
 
-    if kiwi_dryrun and kiwi_origins and kiwi_dests:
-        total_q = kiwi_mcp.count_kiwi_queries(kiwi_origins, kiwi_dests)
-        conn = db.get_connection()
-        cached_count = 0
-        missing_pairs = []
-        for orig in kiwi_origins:
-            for dest in kiwi_dests:
-                if orig == dest:
-                    continue
-                uncovered = db.compute_uncovered_kiwi_range(
-                    conn, orig, dest, str(kiwi_date_from), str(kiwi_date_to),
-                    int(kiwi_nmin), int(kiwi_nmax), cache_ttl,
-                    is_mock=st.session_state.mock_mode,
-                )
-                if uncovered is None:
-                    cached_count += 1
-                else:
-                    missing_pairs.append((orig, dest, uncovered))
-        conn.close()
-        report = safety.calculate_search_cost(
-            total_queries=total_q, cached_queries=cached_count,
-            provider="kiwi_mcp", user_max_calls=user_max_calls,
+    if kiwi_dryrun:
+        val_err = _validate_schedule_inputs(
+            kiwi_date_from, kiwi_date_to, kiwi_ret_from, kiwi_ret_to, int(kiwi_nmin), int(kiwi_nmax)
         )
-        st.info(f"Par: {total_q} | Pokryte w cache: {cached_count} | Do pobrania (HTTP): {report.http_queries_needed}" if st.session_state.lang == "PL" else f"Pairs: {total_q} | Covered in cache: {cached_count} | To fetch (HTTP): {report.http_queries_needed}")
-        if missing_pairs and report.http_queries_needed > 0:
-            st.caption("Brakujące podprzedziały dat:" if st.session_state.lang == "PL" else "Missing date subranges:")
-            for o, d, (mf, mt) in missing_pairs[:5]:
-                st.caption(f"- {o}->{d}: {mf} do {mt}")
-        if report.blocked:
-            st.error(f"Zablokowano: {report.block_reason}" if st.session_state.lang == "PL" else f"Blocked: {report.block_reason}")
+        if val_err:
+            st.error(val_err)
+        elif not kiwi_origins or not kiwi_dests:
+            st.error(t("select_airports_err"))
+        else:
+            total_q = kiwi_mcp.count_kiwi_queries(kiwi_origins, kiwi_dests)
+            conn = db.get_connection()
+            cached_count = 0
+            missing_pairs = []
+            try:
+                for orig in kiwi_origins:
+                    for dest in kiwi_dests:
+                        if orig == dest:
+                            continue
+                        uncovered = db.compute_uncovered_kiwi_range(
+                            conn, orig, dest, str(kiwi_date_from), str(kiwi_date_to),
+                            int(kiwi_nmin), int(kiwi_nmax), cache_ttl,
+                            is_mock=st.session_state.mock_mode,
+                            req_ret_from=str(kiwi_ret_from),
+                            req_ret_to=str(kiwi_ret_to),
+                            direct_only=bool(kiwi_direct),
+                        )
+                        if uncovered is None:
+                            cached_count += 1
+                        else:
+                            missing_pairs.append((orig, dest, uncovered))
+            finally:
+                conn.close()
+            report = safety.calculate_search_cost(
+                total_queries=total_q, cached_queries=cached_count,
+                provider="kiwi_mcp", user_max_calls=user_max_calls,
+            )
+            st.info(f"Par: {total_q} | Pokryte w cache: {cached_count} | Do pobrania (HTTP): {report.http_queries_needed}" if st.session_state.lang == "PL" else f"Pairs: {total_q} | Covered in cache: {cached_count} | To fetch (HTTP): {report.http_queries_needed}")
+            if missing_pairs and report.http_queries_needed > 0:
+                st.caption("Brakujące podprzedziały dat:" if st.session_state.lang == "PL" else "Missing date subranges:")
+                for o, d, (mf, mt) in missing_pairs[:5]:
+                    st.caption(f"- {o}->{d}: {mf} do {mt}")
+            if report.blocked:
+                st.error(f"Zablokowano: {report.block_reason}" if st.session_state.lang == "PL" else f"Blocked: {report.block_reason}")
 
     if kiwi_load_sql:
-        if not kiwi_origins or not kiwi_dests:
+        val_err = _validate_schedule_inputs(
+            kiwi_date_from, kiwi_date_to, kiwi_ret_from, kiwi_ret_to, int(kiwi_nmin), int(kiwi_nmax)
+        )
+        if val_err:
+            st.error(val_err)
+        elif not kiwi_origins or not kiwi_dests:
             st.error(t("select_airports_err"))
         else:
             conn = db.get_connection()
-            loaded = db.query_flights_by_criteria(
-                conn,
-                origins=kiwi_origins,
-                dests=kiwi_dests,
-                direction="roundtrip",
-                date_from=str(kiwi_date_from),
-                date_to=str(kiwi_date_to),
-                is_mock=st.session_state.mock_mode,
-            )
-            conn.close()
+            try:
+                loaded = db.query_flights_by_criteria(
+                    conn,
+                    origins=kiwi_origins,
+                    dests=kiwi_dests,
+                    direction="roundtrip",
+                    date_from=str(kiwi_date_from),
+                    date_to=str(kiwi_date_to),
+                    is_mock=st.session_state.mock_mode,
+                )
+            finally:
+                conn.close()
             loaded.sort(key=lambda x: x.get("price_eur", 9999))
             st.session_state.kiwi_results = loaded
             st.success(f"Wczytano {len(loaded)} ofert bezpośrednio z lokalnej bazy SQLite (0 zapytań API).")
 
     if kiwi_exec:
-        if st.session_state.search_running:
+        val_err = _validate_schedule_inputs(
+            kiwi_date_from, kiwi_date_to, kiwi_ret_from, kiwi_ret_to, int(kiwi_nmin), int(kiwi_nmax)
+        )
+        if val_err:
+            st.error(val_err)
+        elif st.session_state.search_running:
             st.error("Inne wyszukiwanie w toku.")
         elif not kiwi_origins or not kiwi_dests:
             st.error("Wybierz lotniska.")
         else:
             st.session_state.search_running = True
+            conn = db.get_connection()
             try:
-                conn = db.get_connection()
                 search_id = str(uuid.uuid4())[:8]
                 safety.reset_call_counter(search_id)
                 total_pairs = kiwi_mcp.count_kiwi_queries(kiwi_origins, kiwi_dests)
@@ -1632,6 +1594,9 @@ with tab_kiwi:
                                 conn, orig, dest, str(kiwi_date_from), str(kiwi_date_to),
                                 int(kiwi_nmin), int(kiwi_nmax), cache_ttl,
                                 is_mock=True,
+                                req_ret_from=str(kiwi_ret_from),
+                                req_ret_to=str(kiwi_ret_to),
+                                direct_only=bool(kiwi_direct),
                             )
                             if uncovered is None:
                                 done += 1
@@ -1646,6 +1611,7 @@ with tab_kiwi:
                                 "return_from": str(kiwi_ret_from),
                                 "return_to": str(kiwi_ret_to),
                                 "nmin": int(kiwi_nmin), "nmax": int(kiwi_nmax),
+                                "direct_only": bool(kiwi_direct),
                             }
                             results = generate_mock_kiwi_flights(
                                 origin_airport=orig,
@@ -1663,6 +1629,8 @@ with tab_kiwi:
                 else:
                     # LIVE Kiwi MCP
                     client = kiwi_mcp.KiwiMCPClient()
+                    consecutive_errors = 0
+                    skipped_count = 0
                     for orig in kiwi_origins:
                         for dest in kiwi_dests:
                             if orig == dest:
@@ -1673,6 +1641,9 @@ with tab_kiwi:
                                 conn, orig, dest, str(kiwi_date_from), str(kiwi_date_to),
                                 int(kiwi_nmin), int(kiwi_nmax), cache_ttl,
                                 is_mock=False,
+                                req_ret_from=str(kiwi_ret_from),
+                                req_ret_to=str(kiwi_ret_to),
+                                direct_only=bool(kiwi_direct),
                             )
                             if uncovered is None:
                                 done += 1
@@ -1680,12 +1651,10 @@ with tab_kiwi:
                                 continue
 
                             if http_sent >= effective_max:
-                                st.warning(
-                                    f"Reached limit of {effective_max} HTTP requests. Remaining pairs skipped."
-                                    if st.session_state.get("lang", "EN") == "EN"
-                                    else f"Osiągnięto limit {effective_max} zapytań HTTP. Reszta par pominięta."
-                                )
-                                break
+                                skipped_count += 1
+                                done += 1
+                                progress.progress(min(done / max(total_pairs, 1), 1.0))
+                                continue
 
                             miss_from, miss_to = uncovered
                             params = {
@@ -1695,9 +1664,11 @@ with tab_kiwi:
                                 "return_from": str(kiwi_ret_from),
                                 "return_to": str(kiwi_ret_to),
                                 "nmin": int(kiwi_nmin), "nmax": int(kiwi_nmax),
+                                "direct_only": bool(kiwi_direct),
                             }
 
                             try:
+                                http_sent += 1
                                 raw = client.search_flight(
                                     fly_from=orig,
                                     fly_to=dest,
@@ -1710,42 +1681,55 @@ with tab_kiwi:
                                     currency="EUR",
                                     max_sector_stopovers=0 if kiwi_direct else None,
                                 )
-                                http_sent += 1
                                 parsed = kiwi_mcp.parse_kiwi_response(raw, orig, dest)
-                                if parsed:
-                                    flight_dicts = []
-                                    for p in parsed:
-                                        flight_dicts.append({
-                                            "provider": "kiwi_mcp",
-                                            "direction": "roundtrip",
-                                            "orig_airport": p["orig_airport"],
-                                            "dest_airport": p["dest_airport"],
-                                            "orig_metro_group": p["orig_metro_group"],
-                                            "dest_metro_group": p["dest_metro_group"],
-                                            "flight_date": p.get("outbound_date", ""),
-                                            "departure_time": p.get("outbound_dep_time"),
-                                            "arrival_time": p.get("outbound_arr_time"),
-                                            "airline": p.get("outbound_airline", ""),
-                                            "flight_no": p.get("outbound_flight_no", ""),
-                                            "price_eur": p["price_eur"],
-                                            "currency": "EUR",
-                                            "stops": p.get("stops", 0),
-                                            "duration_min": None,
-                                            "is_mock": False,
-                                            "raw_json": json.dumps(p),
-                                        })
-                                    db.store_flights(conn, "kiwi_mcp", params,
-                                                     flight_dicts, is_mock=False)
+                                consecutive_errors = 0
+                                flight_dicts = []
+                                for p in parsed:
+                                    flight_dicts.append({
+                                        "provider": "kiwi_mcp",
+                                        "direction": "roundtrip",
+                                        "orig_airport": p["orig_airport"],
+                                        "dest_airport": p["dest_airport"],
+                                        "orig_metro_group": p["orig_metro_group"],
+                                        "dest_metro_group": p["dest_metro_group"],
+                                        "flight_date": p.get("outbound_date", ""),
+                                        "departure_time": p.get("outbound_dep_time"),
+                                        "arrival_time": p.get("outbound_arr_time"),
+                                        "airline": p.get("outbound_airline", ""),
+                                        "flight_no": p.get("outbound_flight_no", ""),
+                                        "price_eur": p["price_eur"],
+                                        "currency": "EUR",
+                                        "stops": p.get("stops", 0),
+                                        "duration_min": None,
+                                        "is_mock": False,
+                                        "raw_json": json.dumps(p),
+                                    })
+                                db.store_flights(conn, "kiwi_mcp", params, flight_dicts, is_mock=False)
                                 jitter_delay = random.uniform(2.0, 3.5) if http_sent >= 5 else random.uniform(1.2, 2.6)
                                 time.sleep(jitter_delay)
                             except Exception as e:
-                                st.warning(f"Błąd {orig}->{dest}: {e}")
+                                consecutive_errors += 1
+                                st.warning(f"Błąd {orig}->{dest}: {e}" if st.session_state.get("lang", "EN") == "PL" else f"Error {orig}->{dest}: {e}")
+                                if consecutive_errors >= 2:
+                                    st.error(
+                                        "Przerwano: 2 błędy z rzędu w Kiwi MCP (możliwy rate-limit lub problem z siecią)."
+                                        if st.session_state.get("lang", "EN") == "PL"
+                                        else "Aborted: 2 consecutive errors from Kiwi MCP (possible rate-limit or network issue)."
+                                    )
+                                    break
 
                             done += 1
                             progress.progress(min(done / max(total_pairs, 1), 1.0))
                         else:
                             continue
                         break
+
+                    if skipped_count > 0:
+                        st.warning(
+                            f"Osiągnięto limit {effective_max} zapytań HTTP. Pominięto {skipped_count} zapytań."
+                            if st.session_state.get("lang", "EN") == "PL"
+                            else f"Reached limit of {effective_max} HTTP requests. Skipped {skipped_count} queries."
+                        )
 
                 progress.empty()
 
@@ -1759,7 +1743,6 @@ with tab_kiwi:
                     date_to=str(kiwi_date_to),
                     is_mock=st.session_state.mock_mode,
                 )
-                conn.close()
                 loaded.sort(key=lambda x: x.get("price_eur", 9999))
                 st.session_state.kiwi_results = loaded
                 st.success(
@@ -1768,6 +1751,7 @@ with tab_kiwi:
                     else f"Pobieranie zakończone ({http_sent} zapytań HTTP). Wczytano {len(loaded)} ofert z bazy SQLite."
                 )
             finally:
+                conn.close()
                 st.session_state.search_running = False
 
     # Display Kiwi results
@@ -1782,12 +1766,14 @@ with tab_kiwi:
             max_nights=int(kiwi_nmax),
             out_weekdays=kiwi_out_weekdays,
             ret_weekdays=kiwi_ret_weekdays,
+            direct_only=bool(kiwi_direct),
+            max_price_eur=float(kiwi_max_price) if kiwi_max_price > 0 else None,
         )
         df = _format_kiwi_results(filtered_results)
         if not df.empty:
             st.markdown(f"**{len(df)} {t('offers')}**")
             df = _apply_local_filters(df, "kb")
-            st.dataframe(df, column_config=get_column_config(), use_container_width=True, hide_index=True)
+            st.dataframe(df, column_config=get_column_config(), width="stretch", hide_index=True)
         else:
             st.info(t("no_results"))
 
@@ -1832,9 +1818,17 @@ with tab_exact:
                 t("metro_group"), METRO_GROUPS, "ec_dmet",
             )
 
-        if exact_dests:
-            n_chunks = len(serpapi_client.chunk_airports(exact_dests, 6))
-            rem = len(exact_dests) % 6
+        ec_metro_expand = st.checkbox(
+            "Dołącz siostrzane lotniska Metro (np. FCO -> +CIA)" if st.session_state.get("lang", "EN") == "PL" else "Auto-include Metro sibling airports (e.g. FCO -> +CIA)",
+            value=True,
+            key="ec_metro_expand",
+        )
+
+        active_dests = expand_with_metro_siblings(exact_dests) if ec_metro_expand else list(exact_dests)
+
+        if active_dests:
+            n_chunks = len(serpapi_client.chunk_airports(active_dests, 6))
+            rem = len(active_dests) % 6
             free_slots = (6 - rem) if rem != 0 else 0
             if st.session_state.get("lang", "EN") == "EN":
                 slot_hint = (
@@ -1842,14 +1836,14 @@ with tab_exact:
                     if free_slots > 0
                     else " — full chunk of 6 (optimal API efficiency!)"
                 )
-                st.caption(f"{len(exact_dests)} airports → {n_chunks} chunk(s) of ≤6{slot_hint}")
+                st.caption(f"{len(active_dests)} airports → {n_chunks} chunk(s) of ≤6{slot_hint}")
             else:
                 slot_hint = (
                     f" — możesz dodać jeszcze {free_slots} lotnisk(a) za 0 dodatkowych zapytań API!"
                     if free_slots > 0
                     else " — pełna paczka 6/6 (optymalne zużycie API!)"
                 )
-                st.caption(f"{len(exact_dests)} lotnisk → {n_chunks} paczek po ≤6{slot_hint}")
+                st.caption(f"{len(active_dests)} lotnisk → {n_chunks} paczek po ≤6{slot_hint}")
 
     with ec3:
         st.markdown(f"**{t('when_stay')}**")
@@ -1907,13 +1901,13 @@ with tab_exact:
         )
         exact_direct = st.checkbox(t("direct_only"), key="ec_dir")
 
-        exact_dryrun = st.button(t("btn_dryrun"), key="ec_dr", use_container_width=True)
-        exact_exec = st.button(t("btn_search"), key="ec_ex", use_container_width=True,
+        exact_dryrun = st.button(t("btn_dryrun"), key="ec_dr", width="stretch")
+        exact_exec = st.button(t("btn_search"), key="ec_ex", width="stretch",
                                 disabled=st.session_state.search_running, type="primary")
-        exact_load_sql = st.button(t("btn_load_sql"), key="ec_load_sql", use_container_width=True)
+        exact_load_sql = st.button(t("btn_load_sql"), key="ec_load_sql", width="stretch")
 
     # Generate outbound dates
-    if exact_origins and exact_dests:
+    if exact_origins and active_dests:
         out_dates = _generate_dates_in_range(
             datetime.combine(exact_date_from, datetime.min.time()),
             datetime.combine(exact_date_to, datetime.min.time()),
@@ -1959,21 +1953,24 @@ with tab_exact:
 
     # Dry-run calculation
     if exact_dryrun:
-        if not exact_origins or not exact_dests:
+        val_err = _validate_schedule_inputs(
+            exact_date_from, exact_date_to, exact_ret_from, exact_ret_to, int(exact_nmin), int(exact_nmax)
+        )
+        if val_err:
+            st.error(val_err)
+        elif not exact_origins or not active_dests:
             st.error(t("select_airports_err"))
         elif not out_dates:
             st.error(t("no_out_dates"))
         else:
             origin_chunks = serpapi_client.chunk_airports(exact_origins, 6)
-            dest_chunks = serpapi_client.chunk_airports(exact_dests, 6)
+            dest_chunks = serpapi_client.chunk_airports(active_dests, 6)
             n_airport_combos = len(origin_chunks) * len(dest_chunks)
             ret_indices = {WEEKDAY_INDEX_MAP[w] for w in ret_weekdays if w in WEEKDAY_INDEX_MAP}
 
             if is_oneway:
-                # Unique outbound dates + unique return dates
                 total_q = n_airport_combos * len(out_dates) + n_airport_combos * len(ret_dates)
             else:
-                # Each (outbound_date, return_date) pair
                 n_date_pairs = 0
                 for od in out_dates:
                     d = datetime.strptime(od, "%Y-%m-%d")
@@ -1986,38 +1983,39 @@ with tab_exact:
             # Check cache
             conn = db.get_connection()
             cached_count = 0
-
-            if is_oneway:
-                for o_chunk in origin_chunks:
-                    for d_chunk in dest_chunks:
-                        dep_id = ",".join(o_chunk)
-                        arr_id = ",".join(d_chunk)
-                        for od in out_dates:
-                            p = {"departure_id": dep_id, "arrival_id": arr_id,
-                                 "outbound_date": od, "type": 2}
-                            if db.is_cache_valid(conn, db.compute_query_hash("serpapi_gf", p), cache_ttl):
-                                cached_count += 1
-                        for rd in ret_dates:
-                            p = {"departure_id": arr_id, "arrival_id": dep_id,
-                                 "outbound_date": rd, "type": 2}
-                            if db.is_cache_valid(conn, db.compute_query_hash("serpapi_gf", p), cache_ttl):
-                                cached_count += 1
-            else:
-                for o_chunk in origin_chunks:
-                    for d_chunk in dest_chunks:
-                        dep_id = ",".join(o_chunk)
-                        arr_id = ",".join(d_chunk)
-                        for od in out_dates:
-                            d = datetime.strptime(od, "%Y-%m-%d")
-                            for n in range(int(exact_nmin), int(exact_nmax) + 1):
-                                rd_dt = d + timedelta(days=n)
-                                if rd_dt.weekday() in ret_indices:
-                                    rd = rd_dt.strftime("%Y-%m-%d")
-                                    p = {"departure_id": dep_id, "arrival_id": arr_id,
-                                         "outbound_date": od, "return_date": rd, "type": 1}
-                                    if db.is_cache_valid(conn, db.compute_query_hash("serpapi_gf", p), cache_ttl):
-                                        cached_count += 1
-            conn.close()
+            try:
+                if is_oneway:
+                    for o_chunk in origin_chunks:
+                        for d_chunk in dest_chunks:
+                            dep_id = ",".join(o_chunk)
+                            arr_id = ",".join(d_chunk)
+                            for od in out_dates:
+                                p = {"departure_id": dep_id, "arrival_id": arr_id,
+                                     "outbound_date": od, "type": 2}
+                                if db.is_cache_valid(conn, db.compute_query_hash("serpapi_gf", p), cache_ttl):
+                                    cached_count += 1
+                            for rd in ret_dates:
+                                p = {"departure_id": arr_id, "arrival_id": dep_id,
+                                     "outbound_date": rd, "type": 2}
+                                if db.is_cache_valid(conn, db.compute_query_hash("serpapi_gf", p), cache_ttl):
+                                    cached_count += 1
+                else:
+                    for o_chunk in origin_chunks:
+                        for d_chunk in dest_chunks:
+                            dep_id = ",".join(o_chunk)
+                            arr_id = ",".join(d_chunk)
+                            for od in out_dates:
+                                d = datetime.strptime(od, "%Y-%m-%d")
+                                for n in range(int(exact_nmin), int(exact_nmax) + 1):
+                                    rd_dt = d + timedelta(days=n)
+                                    if rd_dt.weekday() in ret_indices:
+                                        rd = rd_dt.strftime("%Y-%m-%d")
+                                        p = {"departure_id": dep_id, "arrival_id": arr_id,
+                                             "outbound_date": od, "return_date": rd, "type": 1}
+                                        if db.is_cache_valid(conn, db.compute_query_hash("serpapi_gf", p), cache_ttl):
+                                            cached_count += 1
+            finally:
+                conn.close()
 
             http_needed = total_q - cached_count
 
@@ -2064,66 +2062,82 @@ with tab_exact:
 
     # Load from SQLite (0 API)
     if exact_load_sql:
-        if not exact_origins or not exact_dests:
+        val_err = _validate_schedule_inputs(
+            exact_date_from, exact_date_to, exact_ret_from, exact_ret_to, int(exact_nmin), int(exact_nmax)
+        )
+        if val_err:
+            st.error(val_err)
+        elif not exact_origins or not active_dests:
             st.error(t("select_airports_err"))
         else:
             conn = db.get_connection()
-            if is_oneway:
-                matched = match_roundtrips(
-                    conn,
-                    origin_airports=exact_origins,
-                    dest_airports=exact_dests,
-                    min_nights=int(exact_nmin),
-                    max_nights=int(exact_nmax),
-                    allow_different_return_airport=allow_diff_return,
-                    direct_only=exact_direct,
-                    query_hashes_outbound=None,
-                    query_hashes_inbound=None,
-                    out_date_from=str(exact_date_from),
-                    out_date_to=str(exact_date_to),
-                    ret_date_from=str(exact_ret_from),
-                    ret_date_to=str(exact_ret_to),
-                    out_weekdays=out_weekdays,
-                    ret_weekdays=ret_weekdays,
-                    is_mock=st.session_state.mock_mode,
-                )
+            try:
+                if is_oneway:
+                    matched = match_roundtrips(
+                        conn,
+                        origin_airports=exact_origins,
+                        dest_airports=active_dests,
+                        min_nights=int(exact_nmin),
+                        max_nights=int(exact_nmax),
+                        allow_different_return_airport=allow_diff_return,
+                        direct_only=exact_direct,
+                        query_hashes_outbound=None,
+                        query_hashes_inbound=None,
+                        out_date_from=str(exact_date_from),
+                        out_date_to=str(exact_date_to),
+                        ret_date_from=str(exact_ret_from),
+                        ret_date_to=str(exact_ret_to),
+                        out_weekdays=out_weekdays,
+                        ret_weekdays=ret_weekdays,
+                        is_mock=st.session_state.mock_mode,
+                    )
+                    st.session_state.exact_results = ("matched", matched)
+                    st.success(
+                        f"Loaded from SQLite (0 API) - Matcher: {len(matched)} {t('combos')}"
+                        if st.session_state.lang == "EN"
+                        else f"Wczytano z bazy SQLite (0 API) - Matcher: {len(matched)} {t('combos')}"
+                    )
+                else:
+                    loaded = db.query_flights_by_criteria(
+                        conn,
+                        origins=exact_origins,
+                        dests=active_dests,
+                        direction="roundtrip",
+                        date_from=str(exact_date_from),
+                        date_to=str(exact_date_to),
+                        is_mock=st.session_state.mock_mode,
+                    )
+                    loaded = [
+                        f for f in loaded
+                        if f.get("orig_airport") in exact_origins
+                        and f.get("dest_airport") in active_dests
+                        and (not f.get("flight_date") or (str(exact_date_from) <= str(f.get("flight_date")) <= str(exact_date_to)))
+                    ]
+                    if exact_direct:
+                        loaded = [
+                            f for f in loaded
+                            if f.get("stops", 0) == 0 and f.get("return_stops", 0) == 0
+                        ]
+                    loaded.sort(key=lambda x: x.get("price_eur", 9999))
+                    st.session_state.exact_results = ("rt_live" if not st.session_state.mock_mode else "kiwi", loaded)
+                    st.success(
+                        f"Loaded {len(loaded)} {t('offers')} from SQLite (0 API)."
+                        if st.session_state.lang == "EN"
+                        else f"Wczytano {len(loaded)} {t('offers')} z bazy SQLite (0 API)."
+                    )
+            finally:
                 conn.close()
-                st.session_state.exact_results = ("matched", matched)
-                st.success(
-                    f"Loaded from SQLite (0 API) - Matcher: {len(matched)} {t('combos')}"
-                    if st.session_state.lang == "EN"
-                    else f"Wczytano z bazy SQLite (0 API) - Matcher: {len(matched)} {t('combos')}"
-                )
-            else:
-                loaded = db.query_flights_by_criteria(
-                    conn,
-                    origins=exact_origins,
-                    dests=exact_dests,
-                    direction="roundtrip",
-                    date_from=str(exact_date_from),
-                    date_to=str(exact_date_to),
-                    is_mock=st.session_state.mock_mode,
-                )
-                conn.close()
-                loaded = [
-                    f for f in loaded
-                    if f.get("orig_airport") in exact_origins
-                    and f.get("dest_airport") in exact_dests
-                    and (not f.get("flight_date") or (str(exact_date_from) <= str(f.get("flight_date")) <= str(exact_date_to)))
-                ]
-                loaded.sort(key=lambda x: x.get("price_eur", 9999))
-                st.session_state.exact_results = ("rt_live" if not st.session_state.mock_mode else "kiwi", loaded)
-                st.success(
-                    f"Loaded {len(loaded)} {t('offers')} from SQLite (0 API)."
-                    if st.session_state.lang == "EN"
-                    else f"Wczytano {len(loaded)} {t('offers')} z bazy SQLite (0 API)."
-                )
 
     # Execute
     if exact_exec:
-        if st.session_state.search_running:
+        val_err = _validate_schedule_inputs(
+            exact_date_from, exact_date_to, exact_ret_from, exact_ret_to, int(exact_nmin), int(exact_nmax)
+        )
+        if val_err:
+            st.error(val_err)
+        elif st.session_state.search_running:
             st.error(t("search_in_progress"))
-        elif not exact_origins or not exact_dests:
+        elif not exact_origins or not active_dests:
             st.error(t("select_airports_err"))
         elif not out_dates:
             st.error(t("no_out_dates"))
@@ -2137,16 +2151,16 @@ with tab_exact:
                 all_query_hashes_in: list[str] = []
 
                 origin_chunks = serpapi_client.chunk_airports(exact_origins, 6)
-                dest_chunks = serpapi_client.chunk_airports(exact_dests, 6)
+                dest_chunks = serpapi_client.chunk_airports(active_dests, 6)
 
                 if st.session_state.mock_mode:
                     # MOCK
                     if is_oneway:
                         for od in out_dates:
                             out_flights = generate_mock_flights(
-                                exact_origins, exact_dests, od, direction="outbound",
+                                exact_origins, active_dests, od, direction="outbound",
                             )
-                            p_out = {"origins": exact_origins, "dests": exact_dests,
+                            p_out = {"origins": exact_origins, "dests": active_dests,
                                      "date": od, "direction": "outbound"}
                             qh = db.compute_query_hash("mock", p_out)
                             all_query_hashes_out.append(qh)
@@ -2155,9 +2169,9 @@ with tab_exact:
 
                         for rd in ret_dates:
                             in_flights = generate_mock_flights(
-                                exact_dests, exact_origins, rd, direction="inbound",
+                                active_dests, exact_origins, rd, direction="inbound",
                             )
-                            p_in = {"origins": exact_dests, "dests": exact_origins,
+                            p_in = {"origins": active_dests, "dests": exact_origins,
                                     "date": rd, "direction": "inbound"}
                             qh = db.compute_query_hash("mock", p_in)
                             all_query_hashes_in.append(qh)
@@ -2167,7 +2181,7 @@ with tab_exact:
                         matched = match_roundtrips(
                             conn,
                             origin_airports=exact_origins,
-                            dest_airports=exact_dests,
+                            dest_airports=active_dests,
                             min_nights=int(exact_nmin),
                             max_nights=int(exact_nmax),
                             allow_different_return_airport=allow_diff_return,
@@ -2188,7 +2202,7 @@ with tab_exact:
                         # RT mock
                         all_rt = []
                         for orig in exact_origins:
-                            for dest in exact_dests:
+                            for dest in active_dests:
                                 if orig == dest:
                                     continue
                                 for od in out_dates:
@@ -2206,101 +2220,99 @@ with tab_exact:
                         all_rt = [
                             f for f in all_rt
                             if f.get("orig_airport") in exact_origins
-                            and f.get("dest_airport") in exact_dests
+                            and f.get("dest_airport") in active_dests
                             and (not f.get("flight_date") or (str(exact_date_from) <= str(f.get("flight_date")) <= str(exact_date_to)))
                         ]
+                        if exact_direct:
+                            all_rt = [
+                                f for f in all_rt
+                                if f.get("stops", 0) == 0 and f.get("return_stops", 0) == 0
+                            ]
                         all_rt.sort(key=lambda x: x.get("price_eur", 9999))
                         st.session_state.exact_results = ("kiwi", all_rt)
                         st.success(f"{len(all_rt)} {t('offers')} RT")
                 else:
                     # LIVE SerpApi
                     http_sent = 0
+                    skipped_count = 0
                     effective_max = min(user_max_calls, safety.HARD_MAX_CALLS_PER_SEARCH)
 
                     if is_oneway:
-                        # Outbound queries
-                        for o_chunk in origin_chunks:
-                            for d_chunk in dest_chunks:
-                                dep_id = ",".join(o_chunk)
-                                arr_id = ",".join(d_chunk)
-                                for od in out_dates:
-                                    p = {"departure_id": dep_id, "arrival_id": arr_id,
-                                         "outbound_date": od, "type": 2}
-                                    qh = db.compute_query_hash("serpapi_gf", p)
-                                    all_query_hashes_out.append(qh)
+                        def _fetch_oneway_legs(
+                            dep_chunks: list[list[str]],
+                            arr_chunks: list[list[str]],
+                            dates: list[str],
+                            direction_label: str,
+                            hashes_list: list[str],
+                            http_sent: int,
+                            skipped_count: int,
+                        ) -> tuple[int, int]:
+                            for dep_c in dep_chunks:
+                                for arr_c in arr_chunks:
+                                    dep_id = ",".join(dep_c)
+                                    arr_id = ",".join(arr_c)
+                                    for d_str in dates:
+                                        p = {
+                                            "departure_id": dep_id,
+                                            "arrival_id": arr_id,
+                                            "outbound_date": d_str,
+                                            "type": 2,
+                                        }
+                                        qh = db.compute_query_hash("serpapi_gf", p)
+                                        hashes_list.append(qh)
 
-                                    if db.is_cache_valid(conn, qh, cache_ttl):
-                                        continue
-                                    if http_sent >= effective_max:
-                                        continue
+                                        if db.is_cache_valid(conn, qh, cache_ttl):
+                                            continue
+                                        if http_sent >= effective_max:
+                                            skipped_count += 1
+                                            continue
 
-                                    try:
-                                        api_params = serpapi_client.build_google_flights_params(
-                                            departure_id=dep_id, arrival_id=arr_id,
-                                            outbound_date=od, trip_type=2,
-                                            api_key=effective_api_key,
-                                            stops=1 if exact_direct else None,
-                                        )
-                                        resp_data = safety.safe_http_get(
-                                            serpapi_client.SERPAPI_BASE_URL,
-                                            api_params, search_id,
-                                            user_max_calls=user_max_calls, timeout=20,
-                                        )
-                                        flights = serpapi_client.parse_google_flights_response(
-                                            resp_data, direction="outbound", query_date=od,
-                                        )
-                                        if flights:
+                                        try:
+                                            api_params = serpapi_client.build_google_flights_params(
+                                                departure_id=dep_id,
+                                                arrival_id=arr_id,
+                                                outbound_date=d_str,
+                                                trip_type=2,
+                                                api_key=effective_api_key,
+                                                stops=None,
+                                            )
+                                            resp_data = safety.safe_http_get(
+                                                serpapi_client.SERPAPI_BASE_URL,
+                                                api_params,
+                                                search_id,
+                                                user_max_calls=user_max_calls,
+                                                timeout=20,
+                                            )
+                                            flights = serpapi_client.parse_google_flights_response(
+                                                resp_data, direction=direction_label, query_date=d_str
+                                            )
                                             db.store_flights(conn, "serpapi_gf", p, flights, is_mock=False)
-                                        http_sent += 1
-                                        time.sleep(random.uniform(0.4, 1.1))
-                                    except safety.APIError as e:
-                                        st.warning(f"Out {dep_id}->{arr_id} {od}: {e}")
-                                        break
+                                            http_sent += 1
+                                            time.sleep(random.uniform(0.4, 1.1))
+                                        except safety.APIError as e:
+                                            st.warning(f"{direction_label.capitalize()} {dep_id}->{arr_id} {d_str}: {e}")
+                                            return http_sent, skipped_count
+                            return http_sent, skipped_count
 
-                        # Inbound queries
-                        for o_chunk in origin_chunks:
-                            for d_chunk in dest_chunks:
-                                dep_id = ",".join(o_chunk)
-                                arr_id = ",".join(d_chunk)
-                                for rd in ret_dates:
-                                    p = {"departure_id": arr_id, "arrival_id": dep_id,
-                                         "outbound_date": rd, "type": 2}
-                                    qh = db.compute_query_hash("serpapi_gf", p)
-                                    all_query_hashes_in.append(qh)
+                        http_sent, skipped_count = _fetch_oneway_legs(
+                            origin_chunks, dest_chunks, out_dates, "outbound", all_query_hashes_out, http_sent, skipped_count
+                        )
+                        http_sent, skipped_count = _fetch_oneway_legs(
+                            dest_chunks, origin_chunks, ret_dates, "inbound", all_query_hashes_in, http_sent, skipped_count
+                        )
 
-                                    if db.is_cache_valid(conn, qh, cache_ttl):
-                                        continue
-                                    if http_sent >= effective_max:
-                                        continue
-
-                                    try:
-                                        api_params = serpapi_client.build_google_flights_params(
-                                            departure_id=arr_id, arrival_id=dep_id,
-                                            outbound_date=rd, trip_type=2,
-                                            api_key=effective_api_key,
-                                            stops=1 if exact_direct else None,
-                                        )
-                                        resp_data = safety.safe_http_get(
-                                            serpapi_client.SERPAPI_BASE_URL,
-                                            api_params, search_id,
-                                            user_max_calls=user_max_calls, timeout=20,
-                                        )
-                                        flights = serpapi_client.parse_google_flights_response(
-                                            resp_data, direction="inbound", query_date=rd,
-                                        )
-                                        if flights:
-                                            db.store_flights(conn, "serpapi_gf", p, flights, is_mock=False)
-                                        http_sent += 1
-                                        time.sleep(random.uniform(0.4, 1.1))
-                                    except safety.APIError as e:
-                                        st.warning(f"In {arr_id}->{dep_id} {rd}: {e}")
-                                        break
+                        if skipped_count > 0:
+                            st.warning(
+                                f"Osiągnięto limit {effective_max} zapytań HTTP. Pominięto {skipped_count} zapytań."
+                                if st.session_state.get("lang", "EN") == "PL"
+                                else f"Reached limit of {effective_max} HTTP requests. Skipped {skipped_count} queries."
+                            )
 
                         # Run matcher
                         matched = match_roundtrips(
                             conn,
                             origin_airports=exact_origins,
-                            dest_airports=exact_dests,
+                            dest_airports=active_dests,
                             min_nights=int(exact_nmin),
                             max_nights=int(exact_nmax),
                             allow_different_return_airport=allow_diff_return,
@@ -2322,11 +2334,18 @@ with tab_exact:
                         # Round-Trip LIVE
                         all_rt_results: list[dict] = []
                         ret_indices = {WEEKDAY_INDEX_MAP[w] for w in ret_weekdays if w in WEEKDAY_INDEX_MAP}
+                        api_error_occurred = False
                         for o_chunk in origin_chunks:
+                            if api_error_occurred:
+                                break
                             for d_chunk in dest_chunks:
+                                if api_error_occurred:
+                                    break
                                 dep_id = ",".join(o_chunk)
                                 arr_id = ",".join(d_chunk)
                                 for od in out_dates:
+                                    if api_error_occurred:
+                                        break
                                     d = datetime.strptime(od, "%Y-%m-%d")
                                     for n in range(int(exact_nmin), int(exact_nmax) + 1):
                                         rd_dt = d + timedelta(days=n)
@@ -2342,6 +2361,7 @@ with tab_exact:
                                             all_rt_results.extend(cached_f)
                                             continue
                                         if http_sent >= effective_max:
+                                            skipped_count += 1
                                             continue
 
                                         try:
@@ -2349,7 +2369,7 @@ with tab_exact:
                                                 departure_id=dep_id, arrival_id=arr_id,
                                                 outbound_date=od, return_date=rd, trip_type=1,
                                                 api_key=effective_api_key,
-                                                stops=1 if exact_direct else None,
+                                                stops=None,
                                             )
                                             resp_data = safety.safe_http_get(
                                                 serpapi_client.SERPAPI_BASE_URL,
@@ -2357,29 +2377,41 @@ with tab_exact:
                                                 user_max_calls=user_max_calls, timeout=20,
                                             )
                                             flights = serpapi_client.parse_google_flights_response(
-                                                resp_data, direction="roundtrip", query_date=od,
+                                                resp_data, direction="roundtrip", query_date=od, return_date=rd,
                                             )
-                                            if flights:
-                                                db.store_flights(conn, "serpapi_gf", p, flights, is_mock=False)
-                                                all_rt_results.extend(flights)
+                                            db.store_flights(conn, "serpapi_gf", p, flights, is_mock=False)
+                                            all_rt_results.extend(flights)
                                             http_sent += 1
                                             time.sleep(random.uniform(0.4, 1.1))
                                         except safety.APIError as e:
                                             st.warning(f"RT {dep_id}->{arr_id} {od}/{rd}: {e}")
+                                            api_error_occurred = True
                                             break
+
+                        if skipped_count > 0:
+                            st.warning(
+                                f"Osiągnięto limit {effective_max} zapytań HTTP. Pominięto {skipped_count} zapytań."
+                                if st.session_state.get("lang", "EN") == "PL"
+                                else f"Reached limit of {effective_max} HTTP requests. Skipped {skipped_count} queries."
+                            )
 
                         all_rt_results = [
                             f for f in all_rt_results
                             if f.get("orig_airport") in exact_origins
-                            and f.get("dest_airport") in exact_dests
+                            and f.get("dest_airport") in active_dests
                             and (not f.get("flight_date") or (str(exact_date_from) <= str(f.get("flight_date")) <= str(exact_date_to)))
                         ]
+                        if exact_direct:
+                            all_rt_results = [
+                                f for f in all_rt_results
+                                if f.get("stops", 0) == 0 and f.get("return_stops", 0) == 0
+                            ]
                         all_rt_results.sort(key=lambda x: x.get("price_eur", 9999))
                         st.session_state.exact_results = ("rt_live", all_rt_results)
                         st.success(f"{http_sent} HTTP | {len(all_rt_results)} {t('results')}")
 
-                conn.close()
             finally:
+                conn.close()
                 st.session_state.search_running = False
 
     # Display Exact results
@@ -2390,7 +2422,7 @@ with tab_exact:
             if not df.empty:
                 st.markdown(f"**{len(df)} {t('combos')}**")
                 df = _apply_local_filters(df, "ec")
-                st.dataframe(df, column_config=get_column_config(), use_container_width=True, hide_index=True)
+                st.dataframe(df, column_config=get_column_config(), width="stretch", hide_index=True)
             else:
                 st.info(t("no_results"))
         elif rtype == "kiwi":
@@ -2398,7 +2430,7 @@ with tab_exact:
             if not df.empty:
                 st.markdown(f"**{len(df)} {t('offers')} RT**")
                 df = _apply_local_filters(df, "ec_rt")
-                st.dataframe(df, column_config=get_column_config(), use_container_width=True, hide_index=True)
+                st.dataframe(df, column_config=get_column_config(), width="stretch", hide_index=True)
             else:
                 st.info(t("no_results"))
         elif rtype == "rt_live":
@@ -2408,19 +2440,21 @@ with tab_exact:
                 for f in rdata:
                     records.append({
                         "Total EUR": round(float(f.get("price_eur", 0)), 2),
-                        "Outbound": f"{f.get('orig_airport', '')}→{f.get('dest_airport', '')}",
+                        "Outbound": f"{f.get('orig_airport', '')}->{f.get('dest_airport', '')}",
                         "Out Date": f"{f.get('flight_date', '')} {f.get('departure_time', '')}".strip(),
-                        "Out Airline": f"{f.get('airline', '')} {f.get('flight_no', '')}".strip(),
-                        "Return": f"{f.get('return_orig', '')}→{f.get('return_dest', '')}",
+                        "Out Airline": _format_carrier(f.get("airline", ""), f.get("flight_no", "")),
+                        "Return": f"{f.get('return_orig', '')}->{f.get('return_dest', '')}",
                         "Ret Date": f"{f.get('return_date', '')} {f.get('return_dep_time', '')}".strip(),
-                        "Ret Airline": f"{f.get('return_airline', '')}".strip(),
+                        "Ret Airline": _format_carrier(f.get("return_airline", ""), f.get("return_flight_no", "")),
+                        "Nights": int(f["nights"]) if f.get("nights") is not None else None,
                         "Stops": f.get("stops", 0),
                         "Source": "SerpApi",
+                        "Age": _format_age(f.get("fetched_at")),
                     })
                 df = pd.DataFrame(records)
                 st.markdown(f"**{len(df)} {t('results')} RT**")
                 df = _apply_local_filters(df, "ec_rtl")
-                st.dataframe(df, column_config=get_column_config(), use_container_width=True, hide_index=True)
+                st.dataframe(df, column_config=get_column_config(), width="stretch", hide_index=True)
             else:
                 st.info(t("no_results"))
 
@@ -2475,6 +2509,18 @@ with st.expander(t("sql_expander_title"), expanded=False):
             "FROM flights WHERE is_mock = 0 "
             "GROUP BY orig_airport, dest_airport, direction, provider ORDER BY min_eur ASC"
         ),
+        t("preset_price_history"): (
+            "SELECT orig_airport, dest_airport, direction, flight_date, return_date, "
+            "COUNT(*) AS snapshots, "
+            "ROUND(MIN(price_eur), 2) AS min_eur, "
+            "ROUND(MAX(price_eur), 2) AS max_eur, "
+            "ROUND(MAX(price_eur) - MIN(price_eur), 2) AS spread_eur, "
+            "MAX(fetched_at) AS last_seen "
+            "FROM price_history "
+            "GROUP BY orig_airport, dest_airport, direction, flight_date, return_date "
+            "ORDER BY spread_eur DESC, last_seen DESC "
+            "LIMIT 300"
+        ),
         t("preset_query_history"): (
             "SELECT query_hash, provider, result_count, fetched_at, is_mock, params_json "
             "FROM query_cache ORDER BY fetched_at DESC"
@@ -2493,7 +2539,7 @@ with st.expander(t("sql_expander_title"), expanded=False):
     p_cols = st.columns(3)
     for idx, (label, q_str) in enumerate(preset_queries.items()):
         with p_cols[idx % 3]:
-            if st.button(label, key=f"sql_preset_btn_{idx}", use_container_width=True):
+            if st.button(label, key=f"sql_preset_btn_{idx}", width="stretch"):
                 st.session_state.custom_sql_query = q_str
                 st.session_state.sql_editor_area = q_str
 
@@ -2516,6 +2562,7 @@ with st.expander(t("sql_expander_title"), expanded=False):
         )
     else:
         conn_sql = db.get_connection()
+        conn_sql.execute("PRAGMA query_only = ON")
         try:
             df_sql = pd.read_sql_query(clean_sql, conn_sql)
 
@@ -2547,7 +2594,7 @@ with st.expander(t("sql_expander_title"), expanded=False):
             st.caption(f"{t('sql_rows_displayed')} **{len(df_sql)}**")
             st.dataframe(
                 df_sql,
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
                 column_config={
                     "price_eur": st.column_config.NumberColumn("Price EUR", format="%.2f €"),
@@ -2557,6 +2604,8 @@ with st.expander(t("sql_expander_title"), expanded=False):
                     "min_eur": st.column_config.NumberColumn("Min EUR", format="%.2f €"),
                     "avg_eur": st.column_config.NumberColumn("Avg EUR", format="%.2f €"),
                     "max_eur": st.column_config.NumberColumn("Max EUR", format="%.2f €"),
+                    "spread_eur": st.column_config.NumberColumn("Spread EUR", format="%.2f €"),
+                    "snapshots": st.column_config.NumberColumn("Snapshots", format="%d"),
                     "offers": st.column_config.NumberColumn("Offers", format="%d"),
                     "nights": st.column_config.NumberColumn("Nights", format="%d"),
                     "stops": st.column_config.NumberColumn("Stops", format="%d"),

@@ -1,5 +1,5 @@
 """
-providers/serpapi_client.py – SerpApi REST client for google_flights & google_travel_explore.
+providers/serpapi_client.py – FlightMatcher SerpApi REST client for google_flights.
 
 Uses GET https://serpapi.com/search with max_retries=0 and timeout=20.
 All HTTP calls go through engine/safety.py circuit breaker.
@@ -7,7 +7,6 @@ All HTTP calls go through engine/safety.py circuit breaker.
 
 from __future__ import annotations
 
-import math
 from datetime import datetime
 
 from config import CURRENCY, get_metro_group
@@ -55,45 +54,6 @@ def build_google_flights_params(
     return params
 
 
-def build_explore_params(
-    departure_id: str,
-    destination_kgmid: str,
-    month: str,  # YYYY-MM format
-    api_key: str = "",
-    currency: str = CURRENCY,
-    hl: str = "pl",
-    gl: str = "pl",
-    travel_duration: str | None = None,
-) -> dict:
-    """Build query params dict for SerpApi google_travel_explore engine."""
-    params = {
-        "engine": "google_travel_explore",
-        "departure_id": departure_id,
-        "destination_kgmid": destination_kgmid,
-        "currency": currency,
-        "hl": hl,
-        "gl": gl,
-        "api_key": api_key,
-    }
-    # Explore uses travel_start_date, travel_end_date for the month window
-    try:
-        dt = datetime.strptime(month, "%Y-%m")
-        params["travel_start_date"] = dt.strftime("%Y-%m-%d")
-        # End of month approximation
-        if dt.month == 12:
-            end = dt.replace(year=dt.year + 1, month=1)
-        else:
-            end = dt.replace(month=dt.month + 1)
-        params["travel_end_date"] = end.strftime("%Y-%m-%d")
-    except ValueError:
-        pass
-
-    if travel_duration:
-        params["travel_duration"] = travel_duration  # e.g. "3" for weekend, "7", "14"
-
-    return params
-
-
 # ---------------------------------------------------------------------------
 # Chunking helpers
 # ---------------------------------------------------------------------------
@@ -106,25 +66,6 @@ def chunk_airports(airports: list[str], max_per_chunk: int = 6) -> list[list[str
     ]
 
 
-def count_serpapi_queries(
-    origin_airports: list[str],
-    dest_airports: list[str],
-    mode: str = "roundtrip",
-    n_date_pairs: int = 1,
-) -> int:
-    """Calculate how many SerpApi calls are needed for google_flights.
-
-    google_flights supports up to 6 airports per departure_id and arrival_id.
-    """
-    origin_chunks = math.ceil(len(origin_airports) / 6)
-    dest_chunks = math.ceil(len(dest_airports) / 6)
-    base = origin_chunks * dest_chunks
-
-    if mode == "oneway_pair":
-        return base * 2 * n_date_pairs  # outbound + inbound per date pair
-    return base * n_date_pairs
-
-
 # ---------------------------------------------------------------------------
 # Response parsers
 # ---------------------------------------------------------------------------
@@ -133,6 +74,7 @@ def parse_google_flights_response(
     data: dict,
     direction: str = "outbound",
     query_date: str = "",
+    return_date: str = "",
 ) -> list[dict]:
     """Parse google_flights SerpApi response into normalised flight dicts.
 
@@ -144,6 +86,8 @@ def parse_google_flights_response(
         'outbound', 'inbound', or 'roundtrip'.
     query_date : str
         The outbound_date used in the query (for context).
+    return_date : str
+        The return_date used in the query (for roundtrip).
 
     Returns list of flight dicts ready for DB storage.
     """
@@ -155,6 +99,11 @@ def parse_google_flights_response(
     for result in all_results:
         legs = result.get("flights", [])
         if not legs:
+            continue
+
+        # Price validation: reject offers with price <= 0 or None
+        price = result.get("price")
+        if price is None or float(price) <= 0:
             continue
 
         # Extract endpoints
@@ -182,9 +131,6 @@ def parse_google_flights_response(
         airline = first_leg.get("airline", "")
         flight_no = first_leg.get("flight_number", "")
 
-        # Price
-        price = result.get("price", 0)
-
         # Stops
         stops = len(legs) - 1
 
@@ -202,13 +148,13 @@ def parse_google_flights_response(
             "departure_time": dep_time,
             "arrival_time": arr_time,
             "airline": airline,
-            "flight_no": f"{airline} {flight_no}" if flight_no else airline,
+            "flight_no": str(flight_no).strip() if flight_no else "",
             "price_eur": float(price),
             "currency": "EUR",
             "stops": stops,
             "duration_min": duration_min,
             "booking_token": None,
-            "raw_json": result,
+            "raw_json": None,
             "is_mock": False,
         }
 
@@ -226,49 +172,33 @@ def parse_google_flights_response(
                 flight["return_dep_time"] = ret_dep[11:16] if len(ret_dep) > 11 else ""
                 flight["return_arr_time"] = ret_arr[11:16] if len(ret_arr) > 11 else ""
                 flight["return_airline"] = ret_first.get("airline", "")
-                flight["return_flight_no"] = ret_first.get("flight_number", "")
+                flight["return_flight_no"] = str(ret_first.get("flight_number", "")).strip() if ret_first.get("flight_number") else ""
                 flight["return_stops"] = len(ret_flights) - 1
+            else:
+                # Default return values based on query
+                flight["return_orig"] = dest
+                flight["return_dest"] = orig
+                flight["return_date"] = return_date
+                flight["return_dep_time"] = ""
+                flight["return_arr_time"] = ""
+                flight["return_airline"] = airline
+                flight["return_flight_no"] = ""
+                flight["return_stops"] = 0
+
+            # Calculate nights
+            ret_d = flight.get("return_date") or return_date
+            if not flight.get("return_date") and return_date:
+                flight["return_date"] = return_date
+            if ret_d and dep_date:
+                try:
+                    d_out = datetime.strptime(dep_date, "%Y-%m-%d")
+                    d_ret = datetime.strptime(ret_d, "%Y-%m-%d")
+                    flight["nights"] = (d_ret - d_out).days
+                except ValueError:
+                    flight["nights"] = None
+            else:
+                flight["nights"] = None
 
         flights.append(flight)
 
     return flights
-
-
-def parse_explore_response(data: dict, origin_airport: str) -> list[dict]:
-    """Parse google_travel_explore SerpApi response into a list of destination dicts.
-
-    Returns a list with destination info, price, dates, etc.
-    """
-    results = []
-    destinations = data.get("destinations", [])
-
-    for dest in destinations:
-        airport_codes = dest.get("airports", [])
-        # airports is a list of dicts with 'id' key
-        if isinstance(airport_codes, list) and airport_codes:
-            if isinstance(airport_codes[0], dict):
-                dest_code = airport_codes[0].get("id", "")
-            else:
-                dest_code = str(airport_codes[0])
-        else:
-            dest_code = ""
-
-        price = dest.get("price", {})
-        if isinstance(price, dict):
-            price_val = price.get("value", 0)
-        else:
-            price_val = float(price) if price else 0
-
-        results.append({
-            "destination_airport": dest_code,
-            "destination_city": dest.get("city", dest_code),
-            "destination_country": dest.get("country", ""),
-            "price_eur": float(price_val),
-            "outbound_date": dest.get("departure_date", ""),
-            "return_date": dest.get("return_date", ""),
-            "airline": dest.get("airlines", [""])[0] if dest.get("airlines") else "",
-            "source": "google_travel_explore",
-            "is_mock": False,
-        })
-
-    return sorted(results, key=lambda x: x["price_eur"])

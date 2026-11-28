@@ -1,9 +1,10 @@
 """
-engine/db.py – SQLite cache and flight storage.
+engine/db.py – FlightMatcher SQLite cache and flight storage.
 
 Tables:
-  - flights:      individual flight legs (one-way segments)
-  - query_cache:  hash-based cache tracking per query
+  - flights:       individual flight legs (one-way segments)
+  - query_cache:   hash-based cache tracking per query
+  - price_history: historical price snapshots
 """
 
 import hashlib
@@ -68,11 +69,23 @@ def _create_tables(conn: sqlite3.Connection):
             fetched_at   TEXT    NOT NULL,
             is_mock      INTEGER NOT NULL DEFAULT 0
         );
+
+        CREATE TABLE IF NOT EXISTS price_history (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            provider     TEXT    NOT NULL,
+            direction    TEXT    NOT NULL,
+            orig_airport TEXT    NOT NULL,
+            dest_airport TEXT    NOT NULL,
+            flight_date  TEXT    NOT NULL,
+            return_date  TEXT,
+            airline      TEXT,
+            flight_no    TEXT,
+            price_eur    REAL    NOT NULL,
+            fetched_at   TEXT    NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_price_history_route
+            ON price_history(orig_airport, dest_airport, flight_date);
     """)
-    try:
-        conn.execute("ALTER TABLE flights ADD COLUMN raw_json TEXT")
-    except Exception:
-        pass
     conn.commit()
 
 
@@ -143,9 +156,9 @@ def store_flights(
 ):
     """Persist a list of flight dicts and update the query_cache entry.
 
-    IMPORTANT: Never cache errors or empty results caused by network failures.
-    The caller must NOT call this function with error/empty data – this function
-    only stores valid flight results.
+    Successful API calls that returned 0 flights (flights=[]) ARE cached in
+    query_cache (result_count=0) so the same empty day is not re-fetched.
+    Network/protocol errors raise exceptions and never reach this function.
     """
     query_hash = compute_query_hash(provider, params)
     now_utc = datetime.now(timezone.utc).isoformat()
@@ -201,11 +214,44 @@ def store_flights(
            VALUES (?, ?, ?, ?, ?, ?)""",
         (query_hash, provider, json.dumps(params, sort_keys=True), len(flights), now_utc, 1 if is_mock else 0),
     )
+
+    # Populate price_history for non-mock flights
+    if not is_mock and flights:
+        for f in flights:
+            raw_val = f.get("raw_json")
+            ret_date = f.get("return_date")
+            if ret_date is None and raw_val:
+                if isinstance(raw_val, str):
+                    try:
+                        ret_date = json.loads(raw_val).get("return_date")
+                    except Exception:
+                        pass
+                elif isinstance(raw_val, dict):
+                    ret_date = raw_val.get("return_date")
+
+            conn.execute(
+                """INSERT INTO price_history (provider, direction, orig_airport, dest_airport,
+                   flight_date, return_date, airline, flight_no, price_eur, fetched_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    f.get("provider", provider),
+                    f.get("direction", "outbound"),
+                    f["orig_airport"],
+                    f["dest_airport"],
+                    f.get("flight_date") or f.get("outbound_date", ""),
+                    ret_date,
+                    f.get("airline") or f.get("outbound_airline"),
+                    f.get("flight_no") or f.get("outbound_flight_no"),
+                    f["price_eur"],
+                    now_utc,
+                ),
+            )
+
     conn.commit()
 
 
 def clear_cache(conn: sqlite3.Connection):
-    """Remove all cached data."""
+    """Remove cached flights and query_cache, preserving price_history."""
     conn.execute("DELETE FROM flights")
     conn.execute("DELETE FROM query_cache")
     conn.commit()
@@ -222,6 +268,9 @@ def get_covered_kiwi_dates(
     req_nmax: int,
     ttl_hours: int = 24,
     is_mock: bool = False,
+    req_ret_from: str | None = None,
+    req_ret_to: str | None = None,
+    direct_only: bool = False,
 ) -> set[str]:
     """Zwraca zbiór dat YYYY-MM-DD, które są już pokryte w ważnym cache dla danej trasy Kiwi."""
     cur = conn.execute(
@@ -246,6 +295,17 @@ def get_covered_kiwi_dates(
             # Pokrycie nocy: zapisany zakres nocy musi pokrywać lub być równy żądanemu
             if c_nmin > req_nmin or c_nmax < req_nmax:
                 continue
+
+            # direct_only coverage: cached "direct_only=True" does NOT cover "all flights" requests
+            cached_direct = p.get("direct_only", False)
+            if not direct_only and cached_direct is True:
+                continue
+
+            # Return window coverage: zapisany przedział powrotu musi pokrywać żądany
+            if req_ret_from and req_ret_to and p.get("return_from") and p.get("return_to"):
+                if p["return_from"] > req_ret_from or p["return_to"] < req_ret_to:
+                    continue
+
             d_from = datetime.strptime(p["date_from"], "%Y-%m-%d").date()
             d_to = datetime.strptime(p["date_to"], "%Y-%m-%d").date()
             curr = d_from
@@ -267,6 +327,9 @@ def compute_uncovered_kiwi_range(
     nmax: int,
     ttl_hours: int = 24,
     is_mock: bool = False,
+    req_ret_from: str | None = None,
+    req_ret_to: str | None = None,
+    direct_only: bool = False,
 ) -> tuple[str, str] | None:
     """
     Oblicza z różnicy zbiorów, o jaki podprzedział dat trzeba jeszcze dopytać Kiwi MCP.
@@ -274,7 +337,10 @@ def compute_uncovered_kiwi_range(
     - Jeśli brakuje tylko części (np. 5-7 lutego jest w cache, a szukamy 5-8 lutego) ->
       zwraca ("2027-02-08", "2027-02-08").
     """
-    covered = get_covered_kiwi_dates(conn, orig, dest, nmin, nmax, ttl_hours, is_mock)
+    covered = get_covered_kiwi_dates(
+        conn, orig, dest, nmin, nmax, ttl_hours, is_mock,
+        req_ret_from=req_ret_from, req_ret_to=req_ret_to, direct_only=direct_only
+    )
     d1 = datetime.strptime(date_from, "%Y-%m-%d").date()
     d2 = datetime.strptime(date_to, "%Y-%m-%d").date()
     req_dates: list[str] = []

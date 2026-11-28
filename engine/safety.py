@@ -1,5 +1,5 @@
 """
-engine/safety.py – Backend Circuit Breaker & API-budget guard.
+engine/safety.py – FlightMatcher Backend Circuit Breaker & API-budget guard.
 
 Rules enforced:
   1. HARD_MAX_CALLS_PER_SEARCH = 12  (UI can lower, never raise)
@@ -11,10 +11,8 @@ Rules enforced:
 
 from __future__ import annotations
 
-import os
-import time
+import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 
 import requests as _requests  # only used when MOCK_MODE is False
 
@@ -28,6 +26,11 @@ MAX_RETRIES = 0  # never retry
 # Default mode – ALWAYS starts as True
 # ---------------------------------------------------------------------------
 MOCK_MODE = True
+
+
+def _redact_api_key(msg: str) -> str:
+    """Mask api_key values in error messages."""
+    return re.sub(r"api_key=[^&\s'\"]+", "api_key=***", str(msg))
 
 
 @dataclass
@@ -65,7 +68,7 @@ def check_serpapi_account(api_key: str) -> dict:
         resp.raise_for_status()
         return resp.json()
     except Exception as exc:
-        return {"error": str(exc)}
+        return {"error": _redact_api_key(str(exc))}
 
 
 # ---------------------------------------------------------------------------
@@ -87,7 +90,7 @@ def calculate_search_cost(
     cached_queries : int
         How many of those are already satisfied by SQLite cache.
     provider : str
-        'serpapi_gf', 'serpapi_explore', 'kiwi_mcp', or 'mock'.
+        'serpapi_gf', 'kiwi_mcp', or 'mock'.
     api_key : str | None
         SerpApi key (needed only for serpapi_* providers).
     user_max_calls : int
@@ -184,11 +187,11 @@ def safe_http_get(
         resp.raise_for_status()
         return resp.json()
     except _requests.exceptions.HTTPError as exc:
-        raise APIError(f"HTTP {exc.response.status_code}: {exc.response.text[:300]}") from exc
+        raise APIError(_redact_api_key(f"HTTP {exc.response.status_code}: {exc.response.text[:300]}")) from exc
     except _requests.exceptions.Timeout:
-        raise APIError(f"Timeout po {timeout}s dla {url}") from None
+        raise APIError(_redact_api_key(f"Timeout po {timeout}s dla {url}")) from None
     except _requests.exceptions.RequestException as exc:
-        raise APIError(f"Błąd sieciowy: {exc}") from exc
+        raise APIError(_redact_api_key(f"Błąd sieciowy: {exc}")) from exc
 
 
 def safe_http_post(
@@ -217,8 +220,8 @@ def safe_http_post(
         resp.raise_for_status()
         return resp.json()
     except _requests.exceptions.HTTPError as exc:
-        raise APIError(f"HTTP {exc.response.status_code}: {exc.response.text[:300]}") from exc
+        raise APIError(_redact_api_key(f"HTTP {exc.response.status_code}: {exc.response.text[:300]}")) from exc
     except _requests.exceptions.Timeout:
-        raise APIError(f"Timeout po {timeout}s dla {url}") from None
+        raise APIError(_redact_api_key(f"Timeout po {timeout}s dla {url}")) from None
     except _requests.exceptions.RequestException as exc:
-        raise APIError(f"Błąd sieciowy: {exc}") from exc
+        raise APIError(_redact_api_key(f"Błąd sieciowy: {exc}")) from exc

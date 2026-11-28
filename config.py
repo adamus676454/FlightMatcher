@@ -1,6 +1,6 @@
 """
-config.py – Airport dictionaries, origin/destination groups, metro groups,
-             EXPLORE_KGMID, and city names.
+config.py – FlightMatcher airport dictionaries, origin/destination groups,
+             metro groups, and city names.
              All data hard-coded locally (zero external downloads).
 """
 
@@ -8,11 +8,6 @@ config.py – Airport dictionaries, origin/destination groups, metro groups,
 # Currency – hard-wired for the entire application
 # ---------------------------------------------------------------------------
 CURRENCY = "EUR"
-
-# ---------------------------------------------------------------------------
-# Cache settings (default; user can adjust in UI)
-# ---------------------------------------------------------------------------
-DEFAULT_CACHE_TTL_HOURS = 24
 
 # ---------------------------------------------------------------------------
 # Origin groups (Polish airports + nearby hubs)
@@ -36,12 +31,16 @@ METRO_GROUPS = {
     "VENICE": ["VCE", "TSF"],
     "BARCELONA": ["BCN", "GRO", "REU"],
     "ISTANBUL": ["SAW", "IST"],
-    "TEL_AVIV_AREA": ["TLV"],
     "TENERIFE": ["TFS", "TFN"],
     "CYPRUS": ["PFO", "LCA"],
     "SICILY_EAST": ["CTA", "CIY"],
     "SICILY_WEST": ["PMO", "TPS"],
     "UAE_HUB": ["AUH", "DXB", "DWC", "SHJ"],
+    "LONDON": ["STN", "LTN", "LGW"],
+    "PARIS": ["CDG", "ORY", "BVA"],
+    "STOCKHOLM": ["ARN", "NYO"],
+    "OSLO": ["OSL", "TRF"],
+    "BRUSSELS": ["CRL", "BRU"],
 }
 
 # ---------------------------------------------------------------------------
@@ -69,35 +68,6 @@ DESTINATION_REGIONS = {
     "MIDDLE_EAST_GULF_EGYPT": ["AUH", "DXB", "DWC", "SHJ", "DOH", "KWI", "BAH", "MCT", "RUH", "JED", "DMM", "SLL", "HRG", "SSH", "SPX", "CAI", "RMF"],
     "MAGHREB_MOROCCO": ["RAK", "AGA", "FEZ", "TNG", "RBA", "NDR", "OUD", "ESU", "CMN", "TTU"],
     "MAGHREB_TUNISIA_ALGERIA": ["TUN", "MIR", "DJE", "NBE", "ALG", "ORN"],
-}
-
-# ---------------------------------------------------------------------------
-# Google Travel Explore – Knowledge-Graph Machine IDs for countries/regions
-# ---------------------------------------------------------------------------
-EXPLORE_KGMID = {
-    "Włochy": "/m/03rjj",
-    "Hiszpania": "/m/06mkj",
-    "Portugalia": "/m/05r4w",
-    "Grecja": "/m/035qy",
-    "Chorwacja": "/m/01pj7",
-    "Albania": "/m/0jdx",
-    "Czarnogóra": "/m/056vv",
-    "Cypr": "/m/01str",
-    "Malta": "/m/04v3q",
-    "Bułgaria": "/m/015qh",
-    "Turcja": "/m/01znc_",
-    "Gruzja": "/m/0d0vqn",
-    "Armenia": "/m/0jgx",
-    "Azerbejdżan": "/m/0jhd",
-    "Maroko": "/m/04wgh",
-    "Tunezja": "/m/07fj_",
-    "Jordania": "/m/03_y",
-    "Izrael": "/m/03spz",
-    "Egipt": "/m/02k54",
-    "Zjednoczone Emiraty Arabskie": "/m/0j1z8",
-    "Arabia Saudyjska": "/m/01z215",
-    "Oman": "/m/05k4w",
-    "Europa Południowa": "/m/02j9z",
 }
 
 # ---------------------------------------------------------------------------
@@ -330,6 +300,7 @@ AIRPORT_CITY_NAMES = {
     "NTE": "Nantes",
     "BOD": "Bordeaux",
     "CRL": "Bruksela Charleroi",
+    "BRU": "Bruksela Zaventem",
     "EIN": "Eindhoven",
     "BSL": "Bazylea",
     "GVA": "Genewa",
@@ -373,17 +344,14 @@ def get_city_name(iata_code: str) -> str:
     return AIRPORT_CITY_NAMES.get(iata_code, iata_code)
 
 
-def get_all_origin_airports() -> list[str]:
-    """Return a sorted, deduplicated list of every origin airport code."""
-    all_codes: set[str] = set()
-    for codes in ORIGIN_GROUPS.values():
-        all_codes.update(codes)
-    return sorted(all_codes)
-
-
-def get_all_destination_airports() -> list[str]:
-    """Return a sorted, deduplicated list of every destination airport code."""
-    all_codes: set[str] = set()
-    for codes in DESTINATION_REGIONS.values():
-        all_codes.update(codes)
-    return sorted(all_codes)
+def expand_with_metro_siblings(airports: list[str]) -> list[str]:
+    """For a given list of IATA codes, return the list expanded with all sibling airports
+    from the same METRO_GROUPS entries (preserving order, no duplicates)."""
+    result: list[str] = list(airports)
+    for code in airports:
+        for group_codes in METRO_GROUPS.values():
+            if code in group_codes:
+                for sibling in group_codes:
+                    if sibling not in result:
+                        result.append(sibling)
+    return result

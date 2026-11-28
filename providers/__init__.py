@@ -1,1 +1,1 @@
-# providers/__init__.py
+# FlightMatcher — flight search providers package

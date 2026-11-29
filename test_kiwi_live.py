@@ -18,7 +18,7 @@ resp = session.post(MCP_URL, json={
     "params": {
         "protocolVersion": "2025-03-26",
         "capabilities": {},
-        "clientInfo": {"name": "flightmatcher", "version": "0.1.0"}
+        "clientInfo": {"name": "flightmatcher", "version": "1.0.0"}
     }
 }, timeout=15)
 sid = resp.headers.get("Mcp-Session-Id") or resp.headers.get("mcp-session-id")

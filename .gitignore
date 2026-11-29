@@ -16,3 +16,7 @@ data/*.db-wal
 
 # Local CSV exports
 *.csv
+
+# Local AI agent instructions
+GEMINI.md
+CLAUDE.md

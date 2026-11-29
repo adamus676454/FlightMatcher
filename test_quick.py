@@ -16,6 +16,7 @@ Tests:
   11. Unified Schedule Filters & Numeric Price Formatting
   12. Set-Inclusion & Range Coverage Cache Optimization
   13. Exact Matcher dest_airports, EN/PL Weekdays & Static Verification
+  14. Deep Bug Hunt & Edge-Case Audit Regressions (incl. headless Streamlit AppTest)
 """
 
 import json
@@ -366,6 +367,269 @@ assert cached_rt[0]["nights"] == 7, f"Expected nights 7, got {cached_rt[0].get('
 conn_6_rt.close()
 print("  Roundtrip return fields (return_date, nights) cache persistence OK")
 
+# 7. calculate_search_cost exact remaining SerpApi credit subtraction
+_orig_mock_mode = engine.safety.MOCK_MODE
+_orig_check_account = engine.safety.check_serpapi_account
+try:
+    engine.safety.MOCK_MODE = False
+    engine.safety.check_serpapi_account = lambda _key: {"plan_searches_left": 999}
+    cost_rep = engine.safety.calculate_search_cost(
+        total_queries=5,
+        cached_queries=2,
+        provider="serpapi_gf",
+        api_key="test_dummy_key",
+    )
+    assert cost_rep.blocked is False, f"Expected unblocked budget report, got: {cost_rep.block_reason}"
+    assert cost_rep.http_queries_needed == 3
+    assert cost_rep.serpapi_searches_left == 999
+    assert any(
+        "dostępne 999" in d and "koszt wyszukiwania: 3" in d and "po odjęciu zostanie: 996" in d
+        for d in cost_rep.details
+    ), f"Unexpected calculate_search_cost details: {cost_rep.details}"
+finally:
+    engine.safety.MOCK_MODE = _orig_mock_mode
+    engine.safety.check_serpapi_account = _orig_check_account
+print("  calculate_search_cost SerpApi credit subtraction (999 - 3 = 996) OK")
+
+# 8. cleanup_corrupted_flights (deletes corrupted rows, preserves valid One-Way legs)
+_orig_db_path = engine.db.DB_PATH
+engine.db.DB_PATH = os.path.join(_test_tmp_dir, "test_sub6_isolated.db")
+try:
+    conn_iso = engine.db.get_connection()
+    now_iso = "2027-06-01T10:00:00+00:00"
+    # Insert 1 valid LIVE One-Way flight (no return_date) + 4 corrupted rows
+    conn_iso.executemany(
+        """INSERT INTO flights (
+            provider, direction, orig_airport, dest_airport,
+            orig_metro_group, dest_metro_group, flight_date,
+            departure_time, arrival_time, airline, flight_no,
+            price_eur, currency, stops, duration_min, booking_token,
+            raw_json, query_hash, fetched_at, is_mock
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EUR', 0, 120, NULL, ?, ?, ?, ?)""",
+        [
+            # Valid LIVE One-Way outbound leg (MUST survive)
+            ("serpapi_gf", "outbound", "KRK", "BGY", "KRK", "MILAN", "2027-06-10", "08:30", "10:20", "Ryanair", "FR101", 39.0, None, "qh_valid_ow", now_iso, 0),
+            # Corrupted 1: empty orig_airport
+            ("serpapi_gf", "outbound", "", "BGY", "", "MILAN", "2027-06-10", "08:30", "10:20", "Ryanair", "FR102", 39.0, None, "qh_bad_orig", now_iso, 0),
+            # Corrupted 2: LIVE row with empty airline
+            ("serpapi_gf", "outbound", "KRK", "BGY", "KRK", "MILAN", "2027-06-10", "08:30", "10:20", "", "FR103", 39.0, None, "qh_bad_air", now_iso, 0),
+            # Corrupted 3: price_eur <= 0
+            ("serpapi_gf", "inbound", "BGY", "KRK", "MILAN", "KRK", "2027-06-15", "18:00", "19:50", "Ryanair", "FR104", 0.0, None, "qh_bad_price", now_iso, 0),
+            # Corrupted 4: LIVE roundtrip missing return_date in raw_json
+            ("kiwi_mcp", "roundtrip", "KRK", "BGY", "KRK", "MILAN", "2027-06-10", "08:30", "10:20", "Ryanair", "FR105", 79.0, '{"note": "incomplete"}', "qh_bad_rt", now_iso, 0),
+        ],
+    )
+    conn_iso.commit()
+
+    deleted_cnt = engine.db.cleanup_corrupted_flights(conn_iso)
+    assert deleted_cnt == 4, f"Expected 4 corrupted rows deleted, got {deleted_cnt}"
+    remaining_hashes = [r[0] for r in conn_iso.execute("SELECT query_hash FROM flights").fetchall()]
+    assert remaining_hashes == ["qh_valid_ow"], f"Expected only valid One-Way leg to survive, got {remaining_hashes}"
+    print("  cleanup_corrupted_flights (purges 4 corrupted, preserves valid One-Way) OK")
+
+    # 9. saved_searches (Favorites ★ & History persistence + clear_cache preservation)
+    hist_params = {"origins": ["KRK"], "dests": ["BGY", "MXP"], "dest_groups": ["MILAN"], "dep_from": "2027-06-01", "dep_to": "2027-06-10", "nmin": 3, "nmax": 7}
+    fav_params = {"origins": ["KRK", "KTW"], "dests": ["FCO", "CIA"], "dest_groups": ["ROME"], "dep_from": "2027-07-01", "dep_to": "2027-07-15", "nmin": 4, "nmax": 8}
+
+    hist_id = engine.db.save_search_profile(conn_iso, "exact", hist_params, is_favorite=False)
+    fav_id = engine.db.save_search_profile(conn_iso, "exact", fav_params, name="Summer Rome", is_favorite=True)
+    # Re-saving same fav params as history must preserve is_favorite=1 and custom name
+    fav_id_again = engine.db.save_search_profile(conn_iso, "exact", fav_params, is_favorite=False)
+    assert fav_id_again == fav_id
+
+    saved_list = engine.db.get_saved_searches(conn_iso, tab_target="exact")
+    assert len(saved_list) == 2, f"Expected 2 saved searches, got {len(saved_list)}"
+    assert saved_list[0]["id"] == fav_id and saved_list[0]["is_favorite"] == 1
+    assert saved_list[0]["name"] == "Summer Rome"
+    assert saved_list[0]["params"]["origins"] == ["KRK", "KTW"]
+    assert saved_list[1]["id"] == hist_id and saved_list[1]["is_favorite"] == 0
+
+    # clear_cache must NOT wipe saved_searches
+    engine.db.clear_cache(conn_iso)
+    saved_after_clear = engine.db.get_saved_searches(conn_iso, tab_target="exact")
+    assert len(saved_after_clear) == 2, f"Expected saved_searches preserved after clear_cache, got {len(saved_after_clear)}"
+
+    engine.db.delete_saved_search(conn_iso, hist_id)
+    assert len(engine.db.get_saved_searches(conn_iso, tab_target="exact")) == 1
+
+    # Legacy formatted labels in saved_searches auto-normalize to clean IATA codes on read
+    legacy_params = {"origins": ["Krakow (KRK)", "KTW"], "dests": ["Marrakesh (RAK)", "Tangier (TNG)"]}
+    leg_id = engine.db.save_search_profile(conn_iso, "kiwi", legacy_params, name="Legacy Labels", is_favorite=True)
+    leg_rows = [r for r in engine.db.get_saved_searches(conn_iso, tab_target="kiwi") if r["id"] == leg_id]
+    assert len(leg_rows) == 1
+    assert leg_rows[0]["params"]["origins"] == ["KRK", "KTW"]
+    assert leg_rows[0]["params"]["dests"] == ["RAK", "TNG"]
+
+    conn_iso.close()
+    print("  saved_searches (Favorites ★, History, clear_cache preservation, legacy IATA cleanup & delete) OK")
+finally:
+    engine.db.DB_PATH = _orig_db_path
+
+# 10. IATA normalization (config + serpapi_client) and inbound mock_provider without return_date
+assert config.normalize_iata_code("Krakow (KRK)") == "KRK"
+assert config.normalize_iata_code("  ktw ") == "KTW"
+assert config.normalize_iata_code("Kraków") == "KRK"
+assert config.normalize_iata_list(["Krakow (KRK)", "KTW", "Marrakesh (RAK)", "KRK"]) == ["KRK", "KTW", "RAK"]
+assert config.expand_with_metro_siblings(["Rome Fiumicino (FCO)"]) == ["FCO", "CIA"]
+assert providers.serpapi_client.chunk_airports(["Krakow (KRK)", "Katowice (KTW)"], 6) == [["KRK", "KTW"]]
+gf_clean_p = providers.serpapi_client.build_google_flights_params(
+    departure_id="Krakow (KRK), KTW", arrival_id="Marrakesh (RAK)", outbound_date="2027-05-10"
+)
+assert gf_clean_p["departure_id"] == "KRK,KTW"
+assert gf_clean_p["arrival_id"] == "RAK"
+
+inbound_only_mock = providers.mock_provider.generate_mock_flights(
+    ["BGY", "FCO"], ["KRK", "KTW"], "2027-05-10", direction="inbound"
+)
+assert len(inbound_only_mock) > 0, "Expected non-empty inbound mock flights when return_date is None"
+assert all(f["direction"] == "inbound" for f in inbound_only_mock)
+assert all(f["orig_airport"] in {"BGY", "FCO"} for f in inbound_only_mock)
+assert all(f["dest_airport"] in {"KRK", "KTW"} for f in inbound_only_mock)
+assert all(f["flight_date"] == "2027-05-10" for f in inbound_only_mock)
+print("  IATA normalization (config/serpapi_client) & inbound mock generation (return_date=None) OK")
+
+# 11. backfill_saved_searches_from_cache (reconstructs LIVE history from query_cache/flights, idempotent)
+_orig_db_path_bf = engine.db.DB_PATH
+engine.db.DB_PATH = os.path.join(_test_tmp_dir, "test_backfill.db")
+try:
+    conn_bf = engine.db.get_connection()
+    # Store LIVE Kiwi query + LIVE SerpApi outbound & inbound queries
+    engine.db.store_flights(
+        conn_bf,
+        "kiwi_mcp",
+        {"flyFrom": "KRK", "flyTo": "BGY", "date_from": "2027-08-01", "date_to": "2027-08-07", "return_from": "2027-08-04", "return_to": "2027-08-14", "nmin": 3, "nmax": 7, "direct_only": True},
+        [{"provider": "kiwi_mcp", "direction": "roundtrip", "orig_airport": "KRK", "dest_airport": "BGY", "orig_metro_group": "KRK", "dest_metro_group": "MILAN", "flight_date": "2027-08-01", "departure_time": "07:00", "airline": "Ryanair", "price_eur": 60.0, "stops": 0, "return_date": "2027-08-05", "nights": 4}],
+        is_mock=False,
+    )
+    engine.db.store_flights(
+        conn_bf,
+        "serpapi_gf",
+        {"departure_id": "KRK,KTW", "arrival_id": "FCO,CIA", "outbound_date": "2027-09-10", "type": 2},
+        [{"provider": "serpapi_gf", "direction": "outbound", "orig_airport": "KRK", "dest_airport": "FCO", "orig_metro_group": "KRK", "dest_metro_group": "ROME", "flight_date": "2027-09-10", "departure_time": "09:00", "airline": "Wizz Air", "price_eur": 35.0, "stops": 0}],
+        is_mock=False,
+    )
+    engine.db.store_flights(
+        conn_bf,
+        "serpapi_gf",
+        {"departure_id": "FCO,CIA", "arrival_id": "KRK,KTW", "outbound_date": "2027-09-15", "type": 2},
+        [{"provider": "serpapi_gf", "direction": "inbound", "orig_airport": "CIA", "dest_airport": "KTW", "orig_metro_group": "ROME", "dest_metro_group": "KTW", "flight_date": "2027-09-15", "departure_time": "15:00", "airline": "Ryanair", "price_eur": 39.0, "stops": 0}],
+        is_mock=False,
+    )
+
+    bf_first = engine.db.backfill_saved_searches_from_cache(conn_bf)
+    assert bf_first == 2, f"Expected 2 backfilled history entries (kiwi + exact), got {bf_first}"
+    all_bf = engine.db.get_saved_searches(conn_bf)
+    assert len(all_bf) == 2
+    by_tab = {r["tab_target"]: r for r in all_bf}
+    assert "kiwi" in by_tab and "exact" in by_tab
+    assert by_tab["kiwi"]["params"]["origins"] == ["KRK"]
+    assert by_tab["kiwi"]["params"]["dests"] == ["BGY"]
+    assert by_tab["kiwi"]["params"]["dep_from"] == "2027-08-01"
+    assert by_tab["exact"]["params"]["origins"] == ["KRK", "KTW"]
+    assert by_tab["exact"]["params"]["dests"] == ["FCO", "CIA"]
+    assert by_tab["exact"]["params"]["dep_from"] == "2027-09-10"
+    assert by_tab["exact"]["params"]["ret_from"] == "2027-09-15"
+
+    # Second call must be 100% idempotent (0 new duplicates)
+    bf_second = engine.db.backfill_saved_searches_from_cache(conn_bf)
+    assert bf_second == 0, f"Expected 0 duplicates on repeated backfill, got {bf_second}"
+    assert len(engine.db.get_saved_searches(conn_bf)) == 2
+
+    # Cross-tab history deduplication: identical core params saved across kiwi/exact/combined -> keep 1 original HIST
+    dup_core = {
+        "origins": ["KRK", "KTW"], "dests": ["BCN", "AGP"],
+        "dep_from": "2027-10-01", "dep_to": "2027-10-05",
+        "ret_from": "2027-10-06", "ret_to": "2027-10-12",
+        "nmin": 3, "nmax": 8, "out_weekdays": ["Pn", "Pt"], "ret_weekdays": ["Nd"], "direct_only": True,
+    }
+    id_orig = engine.db.save_search_profile(conn_bf, "exact", {**dup_core, "search_mode": "oneway"}, is_favorite=False)
+    engine.db.save_search_profile(conn_bf, "kiwi", {**dup_core, "max_price": 200}, is_favorite=False)
+    engine.db.save_search_profile(conn_bf, "combined", {**dup_core, "max_price": 200}, is_favorite=False)
+    dedup_removed = engine.db.deduplicate_saved_search_history(conn_bf)
+    assert dedup_removed == 2, f"Expected 2 cross-tab HIST duplicates removed, got {dedup_removed}"
+    rem_ids = [r["id"] for r in engine.db.get_saved_searches(conn_bf)]
+    assert id_orig in rem_ids and len(rem_ids) == 3
+
+    # History copy matching an existing Favorite must be removed while Favorite survives
+    fav_core = {
+        "origins": ["WAW"], "dests": ["LIS"],
+        "dep_from": "2027-11-01", "dep_to": "2027-11-05",
+        "ret_from": "2027-11-06", "ret_to": "2027-11-12",
+        "nmin": 4, "nmax": 7, "out_weekdays": ["Pn"], "ret_weekdays": ["Pt"], "direct_only": False,
+    }
+    fav_keep_id = engine.db.save_search_profile(conn_bf, "kiwi", fav_core, name="Lisbon Fav", is_favorite=True)
+    engine.db.save_search_profile(conn_bf, "exact", {**fav_core, "search_mode": "oneway"}, is_favorite=False)
+    assert engine.db.deduplicate_saved_search_history(conn_bf) == 1
+    assert any(r["id"] == fav_keep_id and r["is_favorite"] == 1 for r in engine.db.get_saved_searches(conn_bf))
+
+    conn_bf.close()
+    print("  backfill_saved_searches_from_cache & deduplicate_saved_search_history OK")
+finally:
+    engine.db.DB_PATH = _orig_db_path_bf
+
+# 12. SerpApi superset/subset cache hit & Country search formatting / normalization
+_orig_db_path_sub = engine.db.DB_PATH
+engine.db.DB_PATH = os.path.join(_test_tmp_dir, "test_serpapi_superset.db")
+try:
+    conn_sub = engine.db.get_connection()
+    superset_p = {
+        "departure_id": "KRK,KTW,WAW,WMI",
+        "arrival_id": "BGY,MXP,FCO,CIA",
+        "outbound_date": "2027-07-10",
+        "type": 2,
+    }
+    engine.db.store_flights(conn_sub, "serpapi_gf", superset_p, [], is_mock=False)
+    # Subset of cached airports on the exact same date -> 100% cache hit (0 HTTP)
+    assert engine.db.is_serpapi_query_covered(
+        conn_sub, ["KRK", "KTW"], ["FCO", "CIA"], "2027-07-10",
+        trip_type=2, ttl_hours=72, is_mock=False, provider="serpapi_gf",
+    ) is True, "Expected subset of cached airports to be covered (0 HTTP)"
+    # Uncovered airport (GDN) must NOT be a cache hit
+    assert engine.db.is_serpapi_query_covered(
+        conn_sub, ["KRK", "GDN"], ["FCO", "CIA"], "2027-07-10",
+        trip_type=2, ttl_hours=72, is_mock=False, provider="serpapi_gf",
+    ) is False, "Expected uncovered origin GDN to miss cache"
+    # Different date must NOT be a cache hit
+    assert engine.db.is_serpapi_query_covered(
+        conn_sub, ["KRK", "KTW"], ["FCO", "CIA"], "2027-07-11",
+        trip_type=2, ttl_hours=72, is_mock=False, provider="serpapi_gf",
+    ) is False, "Expected different outbound_date to miss cache"
+    # Round-trip superset check (type=1)
+    rt_superset_p = {
+        "departure_id": "KRK,KTW,WAW",
+        "arrival_id": "BCN,AGP,ALC",
+        "outbound_date": "2027-07-10",
+        "return_date": "2027-07-17",
+        "type": 1,
+    }
+    engine.db.store_flights(conn_sub, "serpapi_gf", rt_superset_p, [], is_mock=False)
+    assert engine.db.is_serpapi_query_covered(
+        conn_sub, ["KRK"], ["BCN", "ALC"], "2027-07-10",
+        trip_type=1, return_date="2027-07-17", ttl_hours=72, is_mock=False, provider="serpapi_gf",
+    ) is True, "Expected RT subset to be covered"
+    assert engine.db.is_serpapi_query_covered(
+        conn_sub, ["KRK"], ["BCN", "ALC"], "2027-07-10",
+        trip_type=1, return_date="2027-07-18", ttl_hours=72, is_mock=False, provider="serpapi_gf",
+    ) is False, "Expected RT with different return_date to miss cache"
+    conn_sub.close()
+    print("  is_serpapi_query_covered superset/subset cache hit (type=2 & type=1) OK")
+finally:
+    engine.db.DB_PATH = _orig_db_path_sub
+
+# Country search mapping & IATA extraction from 'City, Country (IATA)'
+missing_countries = [code for code in config.AIRPORT_CITY_NAMES if code not in config.AIRPORT_COUNTRIES]
+assert not missing_countries, f"Airports missing country mapping: {missing_countries}"
+for eg_code in ("HRG", "CAI", "SSH", "SPX", "RMF"):
+    assert config.get_country_name(eg_code, "EN") == "Egypt", f"Expected Egypt for {eg_code}"
+    assert config.get_country_name(eg_code, "PL") == "Egipt", f"Expected Egipt for {eg_code}"
+assert config.get_country_name("FCO", "EN") == "Italy" and config.get_country_name("FCO", "PL") == "Włochy"
+assert config.get_country_name("BCN", "EN") == "Spain" and config.get_country_name("BCN", "PL") == "Hiszpania"
+assert config.get_country_name("KRK", "EN") == "Poland" and config.get_country_name("KRK", "PL") == "Polska"
+assert config.normalize_iata_code("Hurghada, Egypt (HRG)") == "HRG"
+assert config.normalize_iata_code("Hurghada, Egipt (HRG)") == "HRG"
+assert config.normalize_iata_list(["Hurghada, Egypt (HRG)", "Rome Fiumicino, Italy (FCO)"]) == ["HRG", "FCO"]
+print("  Airport country mapping (100% coverage EN/PL, Egypt/Italy/Spain/Poland) & normalize_iata_code OK")
+
 # ===== 7. Kiwi MCP response parser =====
 print("\n=== 7. Kiwi MCP Response Parser ===")
 mock_kiwi_response = {
@@ -694,6 +958,348 @@ with open("README.md", encoding="utf-8") as f:
 assert legacy_brand not in readme_content.lower(), "Legacy brand string found in README.md"
 assert "FlightMatcher" in readme_content, "'FlightMatcher' missing in README.md"
 print("  Rebranding static guard (FlightMatcher in app.py & README.md, zero legacy refs): OK")
+
+# Clean carrier name extraction unit test (extracted directly from app.py AST)
+_app_tree = ast.parse(app_content, filename="app.py")
+_clean_fn_node = next(
+    (n for n in _app_tree.body if isinstance(n, ast.FunctionDef) and n.name == "_extract_clean_carrier_name"),
+    None,
+)
+assert _clean_fn_node is not None, "_extract_clean_carrier_name not found in app.py"
+_fn_ns = {"re": re}
+exec(compile(ast.Module(body=[_clean_fn_node], type_ignores=[]), "app.py", "exec"), _fn_ns)
+_extract_clean_carrier_name = _fn_ns["_extract_clean_carrier_name"]
+
+assert _extract_clean_carrier_name("Ryanair FR 1234") == "Ryanair"
+assert _extract_clean_carrier_name("Ryanair FR889") == "Ryanair"
+assert _extract_clean_carrier_name("[MOCK] Wizz Air MOCK-W61001") == "Wizz Air"
+assert _extract_clean_carrier_name("[MOCK] Ryanair MOCK-FR1001") == "Ryanair"
+assert _extract_clean_carrier_name("Lufthansa LH 123") == "Lufthansa"
+assert _extract_clean_carrier_name("Austrian OS 111") == "Austrian"
+assert _extract_clean_carrier_name("easyJet U2 4567") == "easyJet"
+assert _extract_clean_carrier_name("Wizz Air") == "Wizz Air"
+assert _extract_clean_carrier_name("LOT 12") == "LOT"
+assert _extract_clean_carrier_name("Jet2") == "Jet2"
+assert _extract_clean_carrier_name("Jet2 LS 123") == "Jet2"
+print("  _extract_clean_carrier_name unit tests (Ryanair, Wizz Air, Lufthansa, Austrian, easyJet, LOT, Jet2): OK")
+
+# ===== 14. Deep Bug Hunt & Edge-Case Audit Regressions =====
+print("\n=== 14. Deep Bug Hunt & Edge-Case Audit Regressions ===")
+
+# 14.1 ASCII IATA & EN/PL reverse city normalization
+assert config.normalize_iata_code("Krakow") == "KRK"
+assert config.normalize_iata_code("Rome Fiumicino") == "FCO"
+assert config.normalize_iata_code("Kos") == "KGS"
+assert config.normalize_iata_list(["ŁÓD", "ŚRÓ", "Krakow", "Kos", "FCO"]) == ["KRK", "KGS", "FCO"]
+for _c_code, _c_pl in config.AIRPORT_CITY_NAMES.items():
+    _c_en = config.CITY_PL_TO_EN.get(_c_pl, _c_pl)
+    assert not any(ch in _c_en for ch in "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ"), f"Polish diacritic left in EN city: {_c_en}"
+print("  14.1 ASCII IATA & EN/PL city reverse lookup ('Krakow'->'KRK', 'Kos'->'KGS', non-ASCII rejected): OK")
+
+# 14.2 SQLite raw_json merge priority, NULL raw_json RT cleanup & negative-cache backfill
+_orig_db_14 = engine.db.DB_PATH
+engine.db.DB_PATH = os.path.join(_test_tmp_dir, "test_suite14.db")
+try:
+    conn_14 = engine.db.get_connection()
+    # LIVE roundtrip row with NULL raw_json must be purged by cleanup_corrupted_flights
+    conn_14.execute(
+        """INSERT INTO flights (
+            provider, direction, orig_airport, dest_airport,
+            orig_metro_group, dest_metro_group, flight_date,
+            departure_time, arrival_time, airline, flight_no,
+            price_eur, currency, stops, query_hash, fetched_at, is_mock, raw_json
+        ) VALUES ('serpapi_gf', 'roundtrip', 'KRK', 'BGY', 'KRK', 'MILAN', '2027-06-10',
+                  '08:00', '10:00', 'Ryanair', 'FR1', 59.0, 'EUR', 0, 'qh_null_rt', '2027-06-01T10:00:00+00:00', 0, NULL)"""
+    )
+    conn_14.commit()
+    assert engine.db.cleanup_corrupted_flights(conn_14) == 1, "LIVE roundtrip with NULL raw_json must be cleaned up"
+
+    # store_flights auto-populates missing metro groups & get_cached_flights keeps SQLite columns authoritative
+    engine.db.store_flights(
+        conn_14,
+        "serpapi_gf",
+        {"test": "merge_priority"},
+        [{
+            "orig_airport": "KRK",
+            "dest_airport": "FCO",
+            "flight_date": "2027-06-12",
+            "departure_time": "07:15",
+            "airline": "Ryanair",
+            "flight_no": "FR 99",
+            "price_eur": 42.0,
+            "is_mock": True,  # stale flag in input dict while store_flights is called with is_mock=False
+            "raw_json": None,
+        }],
+        is_mock=False,
+    )
+    qh_mp = engine.db.compute_query_hash("serpapi_gf", {"test": "merge_priority"})
+    mp_rows = engine.db.get_cached_flights(conn_14, qh_mp)
+    assert len(mp_rows) == 1
+    assert mp_rows[0]["is_mock"] == 0, f"SQLite is_mock=0 must not be overwritten by raw_json, got {mp_rows[0]['is_mock']}"
+    assert mp_rows[0]["dest_metro_group"] == "ROME", f"Expected auto-resolved ROME metro, got {mp_rows[0]['dest_metro_group']}"
+    assert mp_rows[0]["raw_json"] is not None, "SQLite raw_json string must not be overwritten with None"
+
+    # Negative-cached SerpApi One-Way queries (0 flights) backfill cleanly without scrambling origins/dests
+    conn_14.execute("DELETE FROM query_cache")
+    conn_14.execute("DELETE FROM flights")
+    conn_14.execute("DELETE FROM saved_searches")
+    conn_14.commit()
+
+    # Seed 25 newer history entries for 'exact' first, then backfill an older session -> newer entries must NOT be evicted!
+    for i in range(25):
+        engine.db.save_search_profile(
+            conn_14,
+            "exact",
+            {"origins": ["KRK"], "dests": ["BCN"], "dep_from": f"2027-10-{i+1:02d}", "dep_to": f"2027-10-{i+1:02d}", "nmin": 3, "nmax": 5},
+            is_favorite=False,
+            timestamp_override=f"2027-05-{i+1:02d}T12:00:00+00:00",
+        )
+    # Insert 2 negative-cached LIVE SerpApi queries (outbound KRK->FCO and inbound FCO->KRK) from an OLDER date (2027-01-05)
+    conn_14.executemany(
+        "INSERT INTO query_cache (query_hash, provider, params_json, result_count, fetched_at, is_mock) VALUES (?, 'serpapi_gf', ?, 0, '2027-01-05T09:00:00+00:00', 0)",
+        [
+            ("qh_neg_out", json.dumps({"departure_id": "KRK", "arrival_id": "FCO", "outbound_date": "2027-09-10", "type": 2})),
+            ("qh_neg_in", json.dumps({"departure_id": "FCO", "arrival_id": "KRK", "outbound_date": "2027-09-15", "type": 2})),
+        ],
+    )
+    conn_14.commit()
+    engine.db.backfill_saved_searches_from_cache(conn_14)
+    saved_exact_25 = engine.db.get_saved_searches(conn_14, tab_target="exact")
+    assert len(saved_exact_25) == 25
+    assert all(r["last_used_at"].startswith("2027-05-") for r in saved_exact_25), "Older backfilled entry must not evict newer user history!"
+
+    # Now test negative-cache direction resolution on a clean saved_searches table
+    conn_14.execute("DELETE FROM saved_searches")
+    conn_14.commit()
+    assert engine.db.backfill_saved_searches_from_cache(conn_14) == 1
+    bf_neg = engine.db.get_saved_searches(conn_14, tab_target="exact")[0]["params"]
+    assert bf_neg["origins"] == ["KRK"], f"Expected origins ['KRK'], got {bf_neg['origins']}"
+    assert bf_neg["dests"] == ["FCO"], f"Expected dests ['FCO'], got {bf_neg['dests']}"
+    assert bf_neg["dep_from"] == "2027-09-10" and bf_neg["ret_from"] == "2027-09-15"
+    print("  14.2 SQLite merge priority, NULL raw_json RT cleanup & negative-cache backfill: OK")
+
+    # 14.3 Matcher isolation (LIVE vs MOCK when is_mock=None), empty weekdays=[], formatted IATA & pre-LIMIT weekday SQL
+    conn_14.execute("DELETE FROM flights")
+    conn_14.commit()
+    engine.db.store_flights(
+        conn_14, "serpapi_gf", {"m": "live_out"},
+        [{"orig_airport": "KRK", "dest_airport": "BGY", "flight_date": "2027-06-04", "departure_time": "08:00", "airline": "Ryanair", "price_eur": 30.0, "direction": "outbound"}],
+        is_mock=False,
+    )
+    engine.db.store_flights(
+        conn_14, "mock", {"m": "mock_in"},
+        [{"orig_airport": "BGY", "dest_airport": "KRK", "flight_date": "2027-06-06", "departure_time": "18:00", "airline": "[MOCK] Ryanair", "price_eur": 25.0, "direction": "inbound"}],
+        is_mock=True,
+    )
+    assert engine.matcher.match_roundtrips(conn_14, origin_airports=["KRK"], min_nights=1, max_nights=5, is_mock=None) == [], \
+        "LIVE outbound must NEVER join with MOCK inbound when is_mock=None"
+
+    engine.db.store_flights(
+        conn_14, "serpapi_gf", {"m": "live_in"},
+        [{"orig_airport": "MXP", "dest_airport": "KRK", "flight_date": "2027-06-06", "departure_time": "19:00", "airline": "Wizz Air", "price_eur": 35.0, "direction": "inbound"}],
+        is_mock=False,
+    )
+    assert engine.matcher.match_roundtrips(conn_14, origin_airports=["KRK"], out_weekdays=[]) == [], \
+        "Explicit empty out_weekdays=[] must return 0 matches"
+    assert engine.matcher.match_roundtrips(conn_14, origin_airports=["KRK"], ret_weekdays=[]) == [], \
+        "Explicit empty ret_weekdays=[] must return 0 matches"
+    matched_fmt = engine.matcher.match_roundtrips(
+        conn_14,
+        origin_airports=["Krakow (KRK)"],
+        dest_airports=["Milan Bergamo (BGY)"],
+        min_nights=1,
+        max_nights=5,
+        out_weekdays=["Pt"],  # 2027-06-04 is Friday
+        ret_weekdays=["Nd"],  # 2027-06-06 is Sunday
+        is_mock=False,
+    )
+    assert len(matched_fmt) == 1 and matched_fmt[0]["total_eur"] == 65.0
+    print("  14.3 Matcher LIVE/MOCK isolation, empty weekdays=[], formatted IATA & SQL weekday filter: OK")
+
+    # 14.4 Combined Tab cross-engine deduplication, allow_diff_return, Stops '0+1' & chunk overlap stripping
+    import pandas as pd
+    _helper_names = {
+        "_format_age", "_format_carrier", "_format_kiwi_results",
+        "_filter_rows_by_unified_schedule", "_build_serpapi_chunk_pairs",
+        "_filter_rt_return_origin", "_build_combined_results_df",
+    }
+    _comb_ns = {
+        "datetime": datetime, "timedelta": timedelta, "timezone": timezone if "timezone" in dir() else __import__("datetime").timezone,
+        "pd": pd, "re": re, "db": engine.db, "match_roundtrips": engine.matcher.match_roundtrips,
+        "serpapi_client": providers.serpapi_client,
+        "normalize_iata_list": config.normalize_iata_list,
+        "WEEKDAY_INDEX_MAP": engine.matcher.WEEKDAY_INDEX_MAP,
+        "_COMBINED_COLS": [
+            "Total EUR", "Out EUR", "Ret EUR", "Outbound", "Out Date", "Out Airline",
+            "Return", "Ret Date", "Ret Airline", "Nights", "Stops", "Source", "Age",
+        ],
+    }
+    _sel_nodes = [
+        n for n in _app_tree.body
+        if isinstance(n, ast.FunctionDef) and n.name in _helper_names
+    ]
+    exec(compile(ast.Module(body=_sel_nodes, type_ignores=[]), "app.py", "exec"), _comb_ns)
+
+    # Chunk overlap stripping
+    assert _comb_ns["_build_serpapi_chunk_pairs"](["KRK"], ["KRK"]) == []
+    assert _comb_ns["_build_serpapi_chunk_pairs"](["KRK", "VIE"], ["VIE", "FCO"]) == [(["KRK", "VIE"], ["FCO"])]
+
+    # _format_kiwi_results preserves return_stops in 'Stops' ('0+1')
+    df_kw_stops = _comb_ns["_format_kiwi_results"]([
+        {
+            "orig_airport": "KRK", "dest_airport": "BGY", "outbound_date": "2027-06-04",
+            "outbound_dep_time": "08:00", "outbound_airline": "Ryanair", "outbound_flight_no": "FR1",
+            "return_orig_airport": "BGY", "return_dest_airport": "KRK", "return_date": "2027-06-06",
+            "return_dep_time": "19:00", "return_airline": "Ryanair", "return_flight_no": "FR2",
+            "price_eur": 79.0, "stops": 0, "return_stops": 1, "provider": "kiwi_mcp",
+        }
+    ])
+    assert df_kw_stops.iloc[0]["Stops"] == "0+1", f"Expected '0+1', got {df_kw_stops.iloc[0]['Stops']}"
+    assert df_kw_stops.iloc[0]["Nights"] == 2
+
+    # Cross-engine deduplication: Kiwi K1 (95 EUR) + Kiwi K2 (60 EUR) + SerpApi Matcher (75 EUR) on exact same schedule -> must pick 60 EUR!
+    conn_14.execute("DELETE FROM flights")
+    conn_14.commit()
+    engine.db.store_flights(
+        conn_14, "kiwi_mcp", {"k": 1},
+        [
+            {
+                "provider": "kiwi_mcp", "direction": "roundtrip",
+                "orig_airport": "KRK", "dest_airport": "BGY",
+                "outbound_date": "2027-06-04", "outbound_dep_time": "08:00",
+                "outbound_airline": "Ryanair", "outbound_flight_no": "FR10",
+                "return_orig_airport": "BGY", "return_dest_airport": "KRK",
+                "return_date": "2027-06-07", "return_dep_time": "18:00",
+                "return_airline": "Ryanair", "return_flight_no": "FR11",
+                "price_eur": 95.0, "stops": 0, "return_stops": 0, "nights": 3,
+            },
+            {
+                "provider": "kiwi_mcp", "direction": "roundtrip",
+                "orig_airport": "KRK", "dest_airport": "BGY",
+                "outbound_date": "2027-06-04", "outbound_dep_time": "08:00",
+                "outbound_airline": "Ryanair", "outbound_flight_no": "FR10",
+                "return_orig_airport": "BGY", "return_dest_airport": "KRK",
+                "return_date": "2027-06-07", "return_dep_time": "18:00",
+                "return_airline": "Ryanair", "return_flight_no": "FR11",
+                "price_eur": 60.0, "stops": 0, "return_stops": 0, "nights": 3,
+            },
+            # Open-jaw return to KTW (must be excluded when allow_diff_return=False)
+            {
+                "provider": "kiwi_mcp", "direction": "roundtrip",
+                "orig_airport": "KRK", "dest_airport": "BGY",
+                "outbound_date": "2027-06-04", "outbound_dep_time": "12:00",
+                "outbound_airline": "Wizz Air", "outbound_flight_no": "W61",
+                "return_orig_airport": "BGY", "return_dest_airport": "KTW",
+                "return_date": "2027-06-07", "return_dep_time": "20:00",
+                "return_airline": "Wizz Air", "return_flight_no": "W62",
+                "price_eur": 55.0, "stops": 0, "return_stops": 0, "nights": 3,
+            },
+        ],
+        is_mock=False,
+    )
+    engine.db.store_flights(
+        conn_14, "serpapi_gf", {"s": "out"},
+        [{"orig_airport": "KRK", "dest_airport": "BGY", "flight_date": "2027-06-04", "departure_time": "08:00", "airline": "Ryanair", "flight_no": "FR 10", "price_eur": 40.0, "direction": "outbound"}],
+        is_mock=False,
+    )
+    engine.db.store_flights(
+        conn_14, "serpapi_gf", {"s": "in"},
+        [{"orig_airport": "BGY", "dest_airport": "KRK", "flight_date": "2027-06-07", "departure_time": "18:00", "airline": "Ryanair", "flight_no": "FR 11", "price_eur": 35.0, "direction": "inbound"}],
+        is_mock=False,
+    )
+
+    df_comb_strict = _comb_ns["_build_combined_results_df"](
+        conn_14, origins=["KRK", "KTW"], dests=["BGY"],
+        dep_from="2027-06-04", dep_to="2027-06-04",
+        ret_from="2027-06-07", ret_to="2027-06-07",
+        nmin=2, nmax=5, out_weekdays=["Pt"], ret_weekdays=["Pn"],
+        allow_diff_return=False, is_mock=False,
+    )
+    assert len(df_comb_strict) == 1, f"Expected 1 strict combined row, got {len(df_comb_strict)}"
+    assert df_comb_strict.iloc[0]["Total EUR"] == 60.0, f"Expected cheapest 60.0 EUR kept, got {df_comb_strict.iloc[0]['Total EUR']}"
+    assert df_comb_strict.iloc[0]["Source"] == "Kiwi + SerpApi (best)"
+
+    df_comb_flex = _comb_ns["_build_combined_results_df"](
+        conn_14, origins=["KRK", "KTW"], dests=["BGY"],
+        dep_from="2027-06-04", dep_to="2027-06-04",
+        ret_from="2027-06-07", ret_to="2027-06-07",
+        nmin=2, nmax=5, out_weekdays=["Pt"], ret_weekdays=["Pn"],
+        allow_diff_return=True, is_mock=False,
+    )
+    assert len(df_comb_flex) == 2 and df_comb_flex.iloc[0]["Total EUR"] == 55.0
+    conn_14.close()
+    print("  14.4 Combined cross-engine dedup (60 < 75 < 95 EUR), allow_diff_return, Stops '0+1' & chunk overlap: OK")
+finally:
+    engine.db.DB_PATH = _orig_db_14
+
+# 14.5 Defensive provider parsing & safety redaction / quota edge cases
+assert providers.kiwi_mcp.parse_kiwi_response(None, "KRK", "BGY") == []
+assert providers.kiwi_mcp.parse_kiwi_response(
+    {"result": {"content": [{"type": "text", "text": json.dumps({"itineraries": [{"price": "N/A"}, {"price": 49, "outbound": None}]})}]}},
+    "KRK", "BGY",
+) == []
+assert providers.serpapi_client.parse_google_flights_response(None, "outbound", "2027-06-01") == []
+assert providers.serpapi_client.parse_google_flights_response(
+    {"best_flights": None, "other_flights": [{"price": "bad", "flights": [{}]}, {"price": 33, "flights": [{"departure_airport": None, "arrival_airport": None}]}]},
+    "outbound", "2027-06-01",
+) == []
+assert "secret999" not in engine.safety._redact_api_key('{"api_key": "secret999"}')
+assert engine.safety.calculate_search_cost(total_queries=2, cached_queries=5, provider="kiwi_mcp").http_queries_needed == 0
+print("  14.5 Defensive provider parsers (null/malformed payloads) & safety guards: OK")
+
+# 14.6 Headless Streamlit UI integration (EN<->PL, Region<->Metro shadow state, 3-tab sync, filters & SQL console)
+import logging
+logging.disable(logging.WARNING)
+try:
+    from streamlit.testing.v1 import AppTest
+    _orig_db_ui = engine.db.DB_PATH
+    engine.db.DB_PATH = os.path.join(_test_tmp_dir, "test_ui_apptest.db")
+    try:
+        at = AppTest.from_file("app.py", default_timeout=30)
+        at.run()
+        assert not at.exception
+
+        # Sidebar slider survives EN <-> PL language switch & header has zero 1-rerun lag
+        at.sidebar.select_slider(key="sidebar_max_http_calls").set_value(8).run()
+        at.radio(key="lang_selector_top").set_value("PL").run()
+        assert not at.exception
+        assert any("Tryb: LIVE API" in s.value for s in at.success)
+        assert at.session_state["sidebar_max_http_calls"] == 8
+        at.radio(key="lang_selector_top").set_value("EN").run()
+        assert not at.exception
+
+        # 3-tab sync + Region -> Metro -> Region unmount/remount persistence
+        at.multiselect(key="kb_orig_groups").set_value(["PL_SOUTH"]).run()
+        at.multiselect(key="kb_dreg_groups").set_value(["ITALY_NORTH"]).run()
+        at.radio(key="kb_dsrc").set_value("Metro").run()
+        at.radio(key="kb_dsrc").set_value("Region").run()
+        assert not at.exception
+        assert at.session_state["kb_dreg_groups"] == ["ITALY_NORTH"]
+        assert at.session_state["ec_orig_airports_ms"] == ["KRK", "KTW"]
+        assert at.session_state["cb_orig_airports_ms"] == ["KRK", "KTW"]
+
+        # Mock search on Combined + Column Value Extractor + SQL Console preset switch without StreamlitAPIException
+        at.multiselect(key="kb_dreg_airports_ms").set_value(["BGY", "FCO"]).run()
+        at.toggle(key="mock_toggle_main").set_value(True).run()
+        at.button(key="cb_ex").click().run()
+        assert not at.exception
+        assert len(at.session_state["combined_results"]) > 0
+
+        at.button(key="sql_preset_btn_8").click().run()
+        at.multiselect(key="sql_console_col_ext_cols").set_value(["orig_airport"]).run()
+        at.button(key="sql_preset_btn_6").click().run()  # switch to query_cache (no orig_airport col)
+        assert not at.exception
+
+        # Reset query clears all 3 tabs
+        at.button(key="cb_reset_btn").click().run()
+        assert not at.exception
+        assert at.session_state["kb_orig_airports_ms"] == []
+        assert at.session_state["cb_orig_airports_ms"] == []
+    finally:
+        engine.db.DB_PATH = _orig_db_ui
+finally:
+    logging.disable(logging.NOTSET)
+print("  14.6 Streamlit AppTest UI state (EN<->PL, Region<->Metro GC recovery, 3-tab sync, SQL/filters): OK")
 
 # Cleanup temporary database directory
 shutil.rmtree(_test_tmp_dir, ignore_errors=True)

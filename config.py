@@ -4,6 +4,8 @@ config.py – FlightMatcher airport dictionaries, origin/destination groups,
              All data hard-coded locally (zero external downloads).
 """
 
+import re
+
 # ---------------------------------------------------------------------------
 # Currency – hard-wired for the entire application
 # ---------------------------------------------------------------------------
@@ -326,6 +328,207 @@ AIRPORT_CITY_NAMES = {
     "CRA": "Krajowa",
 }
 
+# ---------------------------------------------------------------------------
+# Country names (EN, PL) per IATA code for country-based airport search
+# ---------------------------------------------------------------------------
+_COUNTRY_IATA_GROUPS: list[tuple[str, str, list[str]]] = [
+    ("Poland", "Polska", ["KRK", "KTW", "RZE", "WRO", "WAW", "WMI", "GDN", "POZ", "LCJ", "SZZ", "BZG", "LUZ", "SZY", "IEG", "RDO"]),
+    ("Austria", "Austria", ["VIE"]),
+    ("Hungary", "Węgry", ["BUD"]),
+    ("Slovakia", "Słowacja", ["BTS", "KSC"]),
+    ("Czechia", "Czechy", ["OSR", "PRG"]),
+    ("Germany", "Niemcy", ["BER"]),
+    ("Lithuania", "Litwa", ["VNO", "KUN"]),
+    ("Italy", "Włochy", [
+        "BGY", "MXP", "LIN", "VCE", "TSF", "BLQ", "TRN", "VRN", "GOA", "TRS", "RMI",
+        "FCO", "CIA", "NAP", "BRI", "BDS", "PSR", "PSA", "PEG", "SUF", "QSR",
+        "CTA", "CIY", "PMO", "TPS", "CAG", "AHO", "OLB", "LMP",
+        "AOI", "CUF", "PMF", "REG",
+    ]),
+    ("Spain", "Hiszpania", [
+        "BCN", "GRO", "REU", "MAD", "AGP", "ALC", "VLC", "SVQ", "LEI", "RMU", "CDT", "SDR", "ZAZ", "BIO", "OVD", "SCQ",
+        "PMI", "IBZ", "MAH",
+        "TFS", "TFN", "LPA", "ACE", "FUE", "SPC",
+        "XRY", "VGO", "GRX",
+    ]),
+    ("Portugal", "Portugalia", ["LIS", "OPO", "FAO", "FNC", "PDL"]),
+    ("France", "Francja", ["NCE", "MRS", "MPL", "TLS", "BZR", "PGF", "BIQ", "FSC", "BIA", "BVA", "CDG", "ORY", "LYS", "NTE", "BOD"]),
+    ("Greece", "Grecja", [
+        "ATH", "SKG", "PVK", "VOL", "KLX", "GPA",
+        "CHQ", "HER", "RHO", "CFU", "ZTH", "KGS", "JTR", "JMK", "EFL", "JSI", "MJT", "SMI",
+    ]),
+    ("Cyprus", "Cypr", ["PFO", "LCA"]),
+    ("Malta", "Malta", ["MLA"]),
+    ("Croatia", "Chorwacja", ["ZAD", "SPU", "DBV", "PUY", "RJK", "ZAG"]),
+    ("Montenegro", "Czarnogóra", ["TGD", "TIV"]),
+    ("Slovenia", "Słowenia", ["LJU"]),
+    ("Albania", "Albania", ["TIA"]),
+    ("North Macedonia", "Macedonia Północna", ["SKP", "OHD"]),
+    ("Bosnia & Herzegovina", "Bośnia i Hercegowina", ["SJJ", "BNX", "TZL"]),
+    ("Kosovo", "Kosowo", ["PRN"]),
+    ("Bulgaria", "Bułgaria", ["SOF", "BOJ", "VAR", "PDV"]),
+    ("Romania", "Rumunia", ["OTP", "CND", "CLJ", "IAS", "TSR", "CRA"]),
+    ("Turkey", "Turcja", ["SAW", "IST", "AYT", "DLM", "BJV", "ADB", "ESB", "GZT", "TZX", "GZP"]),
+    ("Georgia", "Gruzja", ["KUT", "TBS", "BUS"]),
+    ("Armenia", "Armenia", ["EVN"]),
+    ("Azerbaijan", "Azerbejdżan", ["GYD"]),
+    ("Jordan", "Jordania", ["AMM", "AQJ"]),
+    ("Israel", "Izrael", ["TLV"]),
+    ("Lebanon", "Liban", ["BEY"]),
+    ("UAE", "ZEA", ["AUH", "DXB", "DWC", "SHJ"]),
+    ("Qatar", "Katar", ["DOH"]),
+    ("Kuwait", "Kuwejt", ["KWI"]),
+    ("Bahrain", "Bahrajn", ["BAH"]),
+    ("Oman", "Oman", ["MCT", "SLL"]),
+    ("Saudi Arabia", "Arabia Saudyjska", ["RUH", "JED", "DMM"]),
+    ("Egypt", "Egipt", ["HRG", "SSH", "SPX", "CAI", "RMF"]),
+    ("Morocco", "Maroko", ["RAK", "AGA", "FEZ", "TNG", "RBA", "NDR", "OUD", "ESU", "CMN", "TTU"]),
+    ("Tunisia", "Tunezja", ["TUN", "MIR", "DJE", "NBE"]),
+    ("Algeria", "Algieria", ["ALG", "ORN"]),
+    ("Belgium", "Belgia", ["CRL", "BRU"]),
+    ("Netherlands", "Holandia", ["EIN"]),
+    ("Switzerland", "Szwajcaria", ["BSL", "GVA", "ZRH"]),
+    ("United Kingdom", "Wielka Brytania", ["STN", "LTN", "LGW", "EDI"]),
+    ("Ireland", "Irlandia", ["DUB"]),
+    ("Denmark", "Dania", ["BLL", "CPH"]),
+    ("Sweden", "Szwecja", ["NYO", "ARN"]),
+    ("Norway", "Norwegia", ["TRF", "OSL"]),
+    ("Latvia", "Łotwa", ["RIX"]),
+    ("Estonia", "Estonia", ["TLL"]),
+    ("Finland", "Finlandia", ["HEL"]),
+    ("Iceland", "Islandia", ["KEF"]),
+]
+
+AIRPORT_COUNTRIES: dict[str, tuple[str, str]] = {
+    code: (en_name, pl_name)
+    for en_name, pl_name, codes in _COUNTRY_IATA_GROUPS
+    for code in codes
+}
+
+
+def get_country_name(iata_code: str, lang: str = "EN") -> str:
+    """Return localized country name ('EN' or 'PL') for an IATA code, or empty string if unknown."""
+    pair = AIRPORT_COUNTRIES.get(iata_code.upper())
+    if not pair:
+        return ""
+    return pair[1] if lang == "PL" else pair[0]
+
+# ---------------------------------------------------------------------------
+# Localized City Names Map (PL -> EN)
+# ---------------------------------------------------------------------------
+CITY_PL_TO_EN = {
+    "Kraków": "Krakow",
+    "Warszawa Chopin": "Warsaw Chopin",
+    "Warszawa Modlin": "Warsaw Modlin",
+    "Wrocław": "Wroclaw",
+    "Gdańsk": "Gdansk",
+    "Poznań": "Poznan",
+    "Rzeszów": "Rzeszow",
+    "Wiedeń": "Vienna",
+    "Budapeszt": "Budapest",
+    "Bratysława": "Bratislava",
+    "Ostrawa": "Ostrava",
+    "Mediolan Bergamo": "Milan Bergamo",
+    "Mediolan Malpensa": "Milan Malpensa",
+    "Mediolan Linate": "Milan Linate",
+    "Wenecja Marco Polo": "Venice Marco Polo",
+    "Wenecja Treviso": "Venice Treviso",
+    "Turyn": "Turin",
+    "Werona": "Verona",
+    "Genua": "Genoa",
+    "Triest": "Trieste",
+    "Rzym Fiumicino": "Rome Fiumicino",
+    "Rzym Ciampino": "Rome Ciampino",
+    "Neapol": "Naples",
+    "Piza": "Pisa",
+    "Katania": "Catania",
+    "Madryt": "Madrid",
+    "Walencja": "Valencia",
+    "Sewilla": "Seville",
+    "Castellón": "Castellon",
+    "Saragossa": "Zaragoza",
+    "Oviedo/Asturia": "Oviedo/Asturias",
+    "Teneryfa Południe": "Tenerife South",
+    "Teneryfa Północ": "Tenerife North",
+    "Lizbona": "Lisbon",
+    "Madera Funchal": "Madeira Funchal",
+    "Azory Ponta Delgada": "Azores Ponta Delgada",
+    "Nicea": "Nice",
+    "Marsylia": "Marseille",
+    "Tuluza": "Toulouse",
+    "Béziers": "Beziers",
+    "Figari (Korsyka)": "Figari (Corsica)",
+    "Bastia (Korsyka)": "Bastia (Corsica)",
+    "Ateny": "Athens",
+    "Saloniki": "Thessaloniki",
+    "Wolos": "Volos",
+    "Chania (Kreta)": "Chania (Crete)",
+    "Heraklion (Kreta)": "Heraklion (Crete)",
+    "Rodos": "Rhodes",
+    "Korfu": "Corfu",
+    "Pafos": "Paphos",
+    "Larnaka": "Larnaca",
+    "Dubrownik": "Dubrovnik",
+    "Zagrzeb": "Zagreb",
+    "Lublana": "Ljubljana",
+    "Sarajewo": "Sarajevo",
+    "Prisztina": "Pristina",
+    "Warna": "Varna",
+    "Płowdiw": "Plovdiv",
+    "Bukareszt": "Bucharest",
+    "Konstanca": "Constanta",
+    "Stambuł Sabiha": "Istanbul Sabiha",
+    "Stambuł": "Istanbul",
+    "Erywań": "Yerevan",
+    "Akaba": "Aqaba",
+    "Tel Awiw": "Tel Aviv",
+    "Bejrut": "Beirut",
+    "Abu Zabi": "Abu Dhabi",
+    "Dubaj": "Dubai",
+    "Dubaj Al Maktoum": "Dubai Al Maktoum",
+    "Szardża": "Sharjah",
+    "Kuwejt": "Kuwait",
+    "Bahrajn": "Bahrain",
+    "Maskat": "Muscat",
+    "Rijad": "Riyadh",
+    "Dżudda": "Jeddah",
+    "Sfinks (Kair)": "Sphinx (Cairo)",
+    "Kair": "Cairo",
+    "Marrakesz": "Marrakesh",
+    "Tanger": "Tangier",
+    "Dżerba": "Djerba",
+    "Algier": "Algiers",
+    "Łódź": "Lodz",
+    "Szczecin": "Szczecin",
+    "Lublin": "Lublin",
+    "Zielona Góra": "Zielona Gora",
+    "Warszawa Radom": "Warsaw Radom",
+    "Praga": "Prague",
+    "Koszyce": "Kosice",
+    "Wilno": "Vilnius",
+    "Kowno": "Kaunas",
+    "Ankona": "Ancona",
+    "Paryż Beauvais": "Paris Beauvais",
+    "Paryż CDG": "Paris CDG",
+    "Paryż Orly": "Paris Orly",
+    "Bruksela Charleroi": "Brussels Charleroi",
+    "Bruksela Zaventem": "Brussels Zaventem",
+    "Bazylea": "Basel",
+    "Genewa": "Geneva",
+    "Zurych": "Zurich",
+    "Londyn Stansted": "London Stansted",
+    "Londyn Luton": "London Luton",
+    "Londyn Gatwick": "London Gatwick",
+    "Edynburg": "Edinburgh",
+    "Kopenhaga": "Copenhagen",
+    "Sztokholm Skavsta": "Stockholm Skavsta",
+    "Sztokholm Arlanda": "Stockholm Arlanda",
+    "Ryga": "Riga",
+    "Kluż-Napoka": "Cluj-Napoca",
+    "Jassy": "Iasi",
+    "Krajowa": "Craiova",
+}
+
 
 def get_metro_group(iata_code: str) -> str:
     """Return the metro-group name for an airport code.
@@ -333,10 +536,11 @@ def get_metro_group(iata_code: str) -> str:
     If the airport belongs to a defined METRO_GROUP (e.g. BGY → MILAN),
     return that group name.  Otherwise the airport IS its own group.
     """
+    code_up = (iata_code or "").strip().upper()
     for group_name, codes in METRO_GROUPS.items():
-        if iata_code in codes:
+        if code_up in codes:
             return group_name
-    return iata_code
+    return code_up
 
 
 def get_city_name(iata_code: str) -> str:
@@ -344,9 +548,46 @@ def get_city_name(iata_code: str) -> str:
     return AIRPORT_CITY_NAMES.get(iata_code, iata_code)
 
 
+def normalize_iata_code(val: str) -> str:
+    """Extract clean 3-letter uppercase ASCII IATA code from 'City (IATA)', city name, or raw code."""
+    if not val:
+        return ""
+    s = str(val).strip()
+    m = re.search(r"\(([A-Za-z]{3})\)\s*$", s)
+    if m:
+        return m.group(1).upper()
+    s_up = s.upper()
+    if s_up in AIRPORT_CITY_NAMES:
+        return s_up
+    # Reverse lookup by Polish or English city name (handles 3-letter cities like 'Kos' -> 'KGS')
+    s_low = s.lower()
+    for code, city_pl in AIRPORT_CITY_NAMES.items():
+        if city_pl.lower() == s_low:
+            return code
+        city_en = CITY_PL_TO_EN.get(city_pl)
+        if city_en and city_en.lower() == s_low:
+            return code
+    if len(s_up) == 3 and s_up.isascii() and s_up.isalpha():
+        return s_up
+    return s_up
+
+
+def normalize_iata_list(codes: list[str] | None) -> list[str]:
+    """Return deduplicated list of clean 3-letter uppercase ASCII IATA codes."""
+    if not codes:
+        return []
+    result: list[str] = []
+    for c in codes:
+        norm = normalize_iata_code(c)
+        if len(norm) == 3 and norm.isascii() and norm.isalpha() and norm not in result:
+            result.append(norm)
+    return result
+
+
 def expand_with_metro_siblings(airports: list[str]) -> list[str]:
     """For a given list of IATA codes, return the list expanded with all sibling airports
     from the same METRO_GROUPS entries (preserving order, no duplicates)."""
+    airports = normalize_iata_list(airports)
     result: list[str] = list(airports)
     for code in airports:
         for group_codes in METRO_GROUPS.values():

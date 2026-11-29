@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from config import CURRENCY, get_metro_group
+from config import CURRENCY, get_metro_group, normalize_iata_code, normalize_iata_list
 
 SERPAPI_BASE_URL = "https://serpapi.com/search"
 
@@ -35,10 +35,12 @@ def build_google_flights_params(
 
     departure_id/arrival_id accept up to 6 IATA codes comma-separated.
     """
+    clean_dep = ",".join(normalize_iata_list(str(departure_id).split(",")))
+    clean_arr = ",".join(normalize_iata_list(str(arrival_id).split(",")))
     params = {
         "engine": "google_flights",
-        "departure_id": departure_id,
-        "arrival_id": arrival_id,
+        "departure_id": clean_dep,
+        "arrival_id": clean_arr,
         "outbound_date": outbound_date,
         "currency": currency,
         "hl": hl,
@@ -60,9 +62,10 @@ def build_google_flights_params(
 
 def chunk_airports(airports: list[str], max_per_chunk: int = 6) -> list[list[str]]:
     """Split a list of airport codes into chunks of max 6 for google_flights."""
+    clean = normalize_iata_list(airports)
     return [
-        airports[i: i + max_per_chunk]
-        for i in range(0, len(airports), max_per_chunk)
+        clean[i: i + max_per_chunk]
+        for i in range(0, len(clean), max_per_chunk)
     ]
 
 
@@ -91,45 +94,62 @@ def parse_google_flights_response(
 
     Returns list of flight dicts ready for DB storage.
     """
+    if not isinstance(data, dict):
+        return []
+
     flights = []
 
     # google_flights returns best_flights + other_flights
-    all_results = data.get("best_flights", []) + data.get("other_flights", [])
+    all_results = (data.get("best_flights") or []) + (data.get("other_flights") or [])
 
     for result in all_results:
-        legs = result.get("flights", [])
+        if not isinstance(result, dict):
+            continue
+        legs = [leg for leg in (result.get("flights") or []) if isinstance(leg, dict)]
         if not legs:
             continue
 
-        # Price validation: reject offers with price <= 0 or None
-        price = result.get("price")
-        if price is None or float(price) <= 0:
+        # Price validation: reject offers with price <= 0, None, or non-numeric
+        raw_price = result.get("price")
+        if raw_price is None:
+            continue
+        try:
+            price_val = float(raw_price)
+        except (ValueError, TypeError):
+            continue
+        if price_val <= 0:
             continue
 
         # Extract endpoints
         first_leg = legs[0]
         last_leg = legs[-1]
 
-        orig = first_leg.get("departure_airport", {}).get("id", "")
-        dest = last_leg.get("arrival_airport", {}).get("id", "")
+        dep_apt_obj = first_leg.get("departure_airport") or {}
+        arr_apt_obj = last_leg.get("arrival_airport") or {}
+        orig = normalize_iata_code(dep_apt_obj.get("id") or "")
+        dest = normalize_iata_code(arr_apt_obj.get("id") or "")
+        if len(orig) != 3 or len(dest) != 3:
+            continue
 
         # Departure/arrival times
-        dep_time_full = first_leg.get("departure_airport", {}).get("time", "")
-        arr_time_full = last_leg.get("arrival_airport", {}).get("time", "")
+        dep_time_full = str(dep_apt_obj.get("time") or "")
+        arr_time_full = str(arr_apt_obj.get("time") or "")
 
         # Date from departure info
         dep_date = ""
         if dep_time_full and len(dep_time_full) >= 10:
             dep_date = dep_time_full[:10]  # YYYY-MM-DD
-        dep_time = dep_time_full[11:16] if len(dep_time_full) > 11 else ""
-        arr_time = arr_time_full[11:16] if len(arr_time_full) > 11 else ""
+        dep_time = dep_time_full[11:16] if len(dep_time_full) >= 16 else ""
+        arr_time = arr_time_full[11:16] if len(arr_time_full) >= 16 else ""
 
         if not dep_date:
             dep_date = query_date
+        if not dep_date:
+            continue
 
         # Airline info (first segment)
-        airline = first_leg.get("airline", "")
-        flight_no = first_leg.get("flight_number", "")
+        airline = str(first_leg.get("airline") or "").strip()
+        flight_no = first_leg.get("flight_number")
 
         # Stops
         stops = len(legs) - 1
@@ -149,7 +169,7 @@ def parse_google_flights_response(
             "arrival_time": arr_time,
             "airline": airline,
             "flight_no": str(flight_no).strip() if flight_no else "",
-            "price_eur": float(price),
+            "price_eur": price_val,
             "currency": "EUR",
             "stops": stops,
             "duration_min": duration_min,
@@ -160,18 +180,20 @@ def parse_google_flights_response(
 
         # For round-trip results, also extract return leg info
         if direction == "roundtrip":
-            ret_flights = result.get("return_flights", [])
+            ret_flights = [rf for rf in (result.get("return_flights") or []) if isinstance(rf, dict)]
             if ret_flights:
                 ret_first = ret_flights[0]
                 ret_last = ret_flights[-1]
-                flight["return_orig"] = ret_first.get("departure_airport", {}).get("id", "")
-                flight["return_dest"] = ret_last.get("arrival_airport", {}).get("id", "")
-                ret_dep = ret_first.get("departure_airport", {}).get("time", "")
-                ret_arr = ret_last.get("arrival_airport", {}).get("time", "")
+                ret_dep_obj = ret_first.get("departure_airport") or {}
+                ret_arr_obj = ret_last.get("arrival_airport") or {}
+                flight["return_orig"] = normalize_iata_code(ret_dep_obj.get("id") or "") or dest
+                flight["return_dest"] = normalize_iata_code(ret_arr_obj.get("id") or "") or orig
+                ret_dep = str(ret_dep_obj.get("time") or "")
+                ret_arr = str(ret_arr_obj.get("time") or "")
                 flight["return_date"] = ret_dep[:10] if len(ret_dep) >= 10 else ""
-                flight["return_dep_time"] = ret_dep[11:16] if len(ret_dep) > 11 else ""
-                flight["return_arr_time"] = ret_arr[11:16] if len(ret_arr) > 11 else ""
-                flight["return_airline"] = ret_first.get("airline", "")
+                flight["return_dep_time"] = ret_dep[11:16] if len(ret_dep) >= 16 else ""
+                flight["return_arr_time"] = ret_arr[11:16] if len(ret_arr) >= 16 else ""
+                flight["return_airline"] = str(ret_first.get("airline") or "").strip()
                 flight["return_flight_no"] = str(ret_first.get("flight_number", "")).strip() if ret_first.get("flight_number") else ""
                 flight["return_stops"] = len(ret_flights) - 1
             else:

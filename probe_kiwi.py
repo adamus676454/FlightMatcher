@@ -20,7 +20,7 @@ init_payload = {
     "params": {
         "protocolVersion": "2025-03-26",
         "capabilities": {},
-        "clientInfo": {"name": "flightmatcher", "version": "0.1.0"}
+        "clientInfo": {"name": "flightmatcher", "version": "1.0.0"}
     }
 }
 resp = session.post(MCP_URL, json=init_payload, timeout=15)

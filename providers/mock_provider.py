@@ -126,12 +126,16 @@ def generate_mock_flights(
                     )
         return result
 
-    if direction in ("outbound", "both"):
+    if direction == "outbound":
         flights.extend(_make_legs("outbound", origin_airports, dest_airports, outbound_date))
-
-    if direction in ("inbound", "both") and return_date:
-        # For inbound: origins become destinations and vice-versa
-        flights.extend(_make_legs("inbound", dest_airports, origin_airports, return_date))
+    elif direction == "inbound":
+        if return_date is None:
+            flights.extend(_make_legs("inbound", origin_airports, dest_airports, outbound_date))
+        else:
+            flights.extend(_make_legs("inbound", dest_airports, origin_airports, return_date))
+    elif direction == "both":
+        flights.extend(_make_legs("outbound", origin_airports, dest_airports, outbound_date))
+        flights.extend(_make_legs("inbound", dest_airports, origin_airports, return_date or outbound_date))
 
     return flights
 
@@ -209,6 +213,9 @@ def generate_mock_kiwi_flights(
         price_ret = round(rng.uniform(15.0, 80.0), 2)
         airline = rng.choice(mock_airlines)
 
+        out_stops = rng.choices([0, 1], weights=[80, 20])[0]
+        dur_min = rng.randint(100, 300)
+        ret_stops = 1 if (dur_min % 7 == 0) else 0
         results.append({
             "provider": "mock",
             "direction": "roundtrip",
@@ -216,6 +223,7 @@ def generate_mock_kiwi_flights(
             "dest_airport": dest_airport,
             "orig_metro_group": get_metro_group(origin_airport),
             "dest_metro_group": get_metro_group(dest_airport),
+            "flight_date": out_date,
             "outbound_date": out_date,
             "outbound_dep_time": f"{rng.randint(5,21):02d}:{rng.choice(['00','15','30','45'])}",
             "outbound_arr_time": f"{rng.randint(8,23):02d}:{rng.choice(['00','15','30','45'])}",
@@ -232,9 +240,10 @@ def generate_mock_kiwi_flights(
             "price_outbound_eur": price_out,
             "price_return_eur": price_ret,
             "currency": "EUR",
-            "stops": rng.choices([0, 1], weights=[80, 20])[0],
+            "stops": out_stops,
+            "return_stops": ret_stops,
             "nights": nights,
-            "duration_min": rng.randint(100, 300),
+            "duration_min": dur_min,
             "booking_token": None,
             "raw_json": None,
             "is_mock": True,

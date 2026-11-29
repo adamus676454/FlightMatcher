@@ -14,7 +14,7 @@ from datetime import datetime
 
 import requests as _requests
 
-from config import get_metro_group
+from config import get_metro_group, normalize_iata_code
 
 KIWI_MCP_URL = "https://mcp.kiwi.com"
 
@@ -67,7 +67,8 @@ class KiwiMCPClient:
             return last_msg
         else:
             # Plain JSON
-            return resp.json()
+            parsed = resp.json()
+            return parsed if isinstance(parsed, dict) else {}
 
     def initialize(self):
         """Perform MCP initialize handshake (idempotent)."""
@@ -82,7 +83,7 @@ class KiwiMCPClient:
             "params": {
                 "protocolVersion": "2025-03-26",
                 "capabilities": {},
-                "clientInfo": {"name": "flightmatcher", "version": "0.1.0"},
+                "clientInfo": {"name": "flightmatcher", "version": "1.0.0"},
             },
         })
 
@@ -189,59 +190,81 @@ def parse_kiwi_response(raw: dict, fly_from: str, fly_to: str) -> list[dict]:
 
     Returns a list of round-trip offer dicts ready for display or caching.
     """
+    if not isinstance(raw, dict):
+        return []
+
     # Check for JSON-RPC error
     if "error" in raw:
         err = raw["error"]
         raise RuntimeError(f"Kiwi MCP JSON-RPC error: {err}")
 
-    result = raw.get("result", {})
+    result = raw.get("result") or {}
+    if not isinstance(result, dict):
+        return []
     if result.get("isError") is True:
         err_text = ""
-        for c in result.get("content", []):
-            if c.get("type") == "text":
+        for c in result.get("content") or []:
+            if isinstance(c, dict) and c.get("type") == "text":
                 err_text = c.get("text", "")
                 break
         raise RuntimeError(f"Kiwi MCP server error: {err_text}")
 
-    content = result.get("content", [])
-
+    content = result.get("content") or []
     if not content:
         return []
 
     # Find the text content with JSON data
     data = None
     for c in content:
-        if c.get("type") == "text":
+        if isinstance(c, dict) and c.get("type") == "text":
             try:
                 data = json.loads(c["text"])
-            except (json.JSONDecodeError, KeyError):
+            except (json.JSONDecodeError, KeyError, TypeError):
                 continue
             break
 
-    if not data:
+    if not isinstance(data, dict):
         return []
 
-    itineraries = data.get("itineraries", [])
+    itineraries = data.get("itineraries") or []
     flights = []
+    fallback_from = normalize_iata_code(fly_from)
+    fallback_to = normalize_iata_code(fly_to)
 
     for it in itineraries:
-        # Price validation: skip offers with price <= 0 or None
-        price = it.get("price")
-        if price is None or float(price) <= 0:
+        if not isinstance(it, dict):
+            continue
+        # Price validation: skip offers with price <= 0 or non-numeric
+        raw_price = it.get("price")
+        if raw_price is None:
+            continue
+        try:
+            price_val = float(raw_price)
+        except (ValueError, TypeError):
+            continue
+        if price_val <= 0:
             continue
 
-        ob = it.get("outbound", {})
-        ib = it.get("inbound")
+        ob = it.get("outbound")
+        if not ob or not isinstance(ob, dict):
+            continue
+        ib = it.get("inbound") if isinstance(it.get("inbound"), dict) else None
 
         # Outbound segments
-        ob_segs = ob.get("segments", [])
-        ob_from = ob_segs[0]["from"] if ob_segs else fly_from
-        ob_to = ob_segs[-1]["to"] if ob_segs else fly_to
-        ob_carrier = ob_segs[0].get("carrierName", "") if ob_segs else ""
-        ob_flight_no = ob_segs[0].get("flightNumber", "") if ob_segs else ""
-        ob_dep = ob.get("departureTime", "")
-        ob_arr = ob.get("arrivalTime", "")
-        ob_stops = ob.get("stops", 0)
+        ob_segs = [s for s in (ob.get("segments") or []) if isinstance(s, dict)]
+        ob_from = normalize_iata_code((ob_segs[0].get("from") if ob_segs else None) or fallback_from)
+        ob_to = normalize_iata_code((ob_segs[-1].get("to") if ob_segs else None) or fallback_to)
+        if not ob_from or not ob_to:
+            continue
+        ob_carrier = (ob_segs[0].get("carrierName") or "") if ob_segs else ""
+        ob_flight_no = (ob_segs[0].get("flightNumber") or "") if ob_segs else ""
+        ob_dep = str(ob.get("departureTime") or "")
+        ob_arr = str(ob.get("arrivalTime") or "")
+        raw_ob_stops = ob.get("stops")
+        try:
+            ob_stops = int(raw_ob_stops) if raw_ob_stops is not None else max(0, len(ob_segs) - 1)
+        except (ValueError, TypeError):
+            ob_stops = max(0, len(ob_segs) - 1)
 
         flight = {
             "provider": "kiwi_mcp",
@@ -250,36 +273,41 @@ def parse_kiwi_response(raw: dict, fly_from: str, fly_to: str) -> list[dict]:
             "dest_airport": ob_to,
             "orig_metro_group": get_metro_group(ob_from),
             "dest_metro_group": get_metro_group(ob_to),
-            "price_eur": float(price),
-            "price_formatted": it.get("priceFormatted", ""),
-            "currency": data.get("currency", "EUR"),
+            "price_eur": price_val,
+            "price_formatted": it.get("priceFormatted") or "",
+            "currency": data.get("currency") or "EUR",
             "stops": ob_stops,
-            "booking_url": it.get("bookingUrl", ""),
-            "outbound_date": ob_dep[:10] if ob_dep else "",
-            "outbound_dep_time": ob_dep[11:16] if len(ob_dep) > 11 else "",
-            "outbound_arr_time": ob_arr[11:16] if len(ob_arr) > 11 else "",
-            "outbound_airline": ob_carrier,
-            "outbound_flight_no": ob_flight_no,
+            "booking_url": it.get("bookingUrl") or "",
+            "outbound_date": ob_dep[:10] if len(ob_dep) >= 10 else "",
+            "outbound_dep_time": ob_dep[11:16] if len(ob_dep) >= 16 else "",
+            "outbound_arr_time": ob_arr[11:16] if len(ob_arr) >= 16 else "",
+            "outbound_airline": str(ob_carrier).strip(),
+            "outbound_flight_no": str(ob_flight_no).strip(),
             "is_mock": False,
         }
 
         if ib:
-            ib_segs = ib.get("segments", [])
-            ib_from = ib_segs[0]["from"] if ib_segs else fly_to
-            ib_to = ib_segs[-1]["to"] if ib_segs else fly_from
-            ib_carrier = ib_segs[0].get("carrierName", "") if ib_segs else ""
-            ib_flight_no = ib_segs[0].get("flightNumber", "") if ib_segs else ""
-            ib_dep = ib.get("departureTime", "")
-            ib_arr = ib.get("arrivalTime", "")
+            ib_segs = [s for s in (ib.get("segments") or []) if isinstance(s, dict)]
+            ib_from = normalize_iata_code((ib_segs[0].get("from") if ib_segs else None) or ob_to)
+            ib_to = normalize_iata_code((ib_segs[-1].get("to") if ib_segs else None) or ob_from)
+            ib_carrier = (ib_segs[0].get("carrierName") or "") if ib_segs else ""
+            ib_flight_no = (ib_segs[0].get("flightNumber") or "") if ib_segs else ""
+            ib_dep = str(ib.get("departureTime") or "")
+            ib_arr = str(ib.get("arrivalTime") or "")
+            raw_ib_stops = ib.get("stops")
+            try:
+                ib_stops = int(raw_ib_stops) if raw_ib_stops is not None else max(0, len(ib_segs) - 1)
+            except (ValueError, TypeError):
+                ib_stops = max(0, len(ib_segs) - 1)
 
             flight["return_orig_airport"] = ib_from
             flight["return_dest_airport"] = ib_to
-            flight["return_date"] = ib_dep[:10] if ib_dep else ""
-            flight["return_dep_time"] = ib_dep[11:16] if len(ib_dep) > 11 else ""
-            flight["return_arr_time"] = ib_arr[11:16] if len(ib_arr) > 11 else ""
-            flight["return_airline"] = ib_carrier
-            flight["return_flight_no"] = ib_flight_no
-            flight["return_stops"] = ib.get("stops", 0)
+            flight["return_date"] = ib_dep[:10] if len(ib_dep) >= 10 else ""
+            flight["return_dep_time"] = ib_dep[11:16] if len(ib_dep) >= 16 else ""
+            flight["return_arr_time"] = ib_arr[11:16] if len(ib_arr) >= 16 else ""
+            flight["return_airline"] = str(ib_carrier).strip()
+            flight["return_flight_no"] = str(ib_flight_no).strip()
+            flight["return_stops"] = ib_stops
 
             # Calculate nights
             if flight["outbound_date"] and flight["return_date"]:

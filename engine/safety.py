@@ -29,8 +29,10 @@ MOCK_MODE = True
 
 
 def _redact_api_key(msg: str) -> str:
-    """Mask api_key values in error messages."""
-    return re.sub(r"api_key=[^&\s'\"]+", "api_key=***", str(msg))
+    """Mask api_key values in error messages (query strings and JSON/dict dumps)."""
+    redacted = re.sub(r"api_key=[^&\s'\"]+", "api_key=***", str(msg))
+    redacted = re.sub(r'(["\']api_key["\']\s*:\s*["\'])[^"\']+(["\'])', r"\1***\2", redacted)
+    return redacted
 
 
 @dataclass
@@ -99,24 +101,27 @@ def calculate_search_cost(
     report = BudgetReport()
     report.cached_queries = cached_queries
 
-    effective_max = min(user_max_calls, HARD_MAX_CALLS_PER_SEARCH)
-    http_needed = total_queries - cached_queries
+    effective_max = max(0, min(int(user_max_calls), HARD_MAX_CALLS_PER_SEARCH))
+    http_needed = max(0, total_queries - cached_queries)
     report.http_queries_needed = http_needed
 
     # ---- Hard cap ----
     if http_needed > effective_max:
         report.blocked = True
         report.block_reason = (
-            f"Potrzeba {http_needed} zapytań HTTP, ale twardy limit to {effective_max}. "
-            f"Zawęź kryteria wyszukiwania lub wyczyść filtr cache."
+            f"Potrzeba {http_needed} zapytań HTTP, ale bieżący limit to {effective_max}. "
+            f"Możesz zwiększyć suwak 'Maks. zapytań HTTP / wyszukiwanie' ('Max HTTP requests / search') "
+            f"w lewym panelu Ustawienia / Settings (do {HARD_MAX_CALLS_PER_SEARCH}), "
+            f"zawęzić daty/dni tygodnia lub pobierać dane w partiach."
         )
         return report
 
     # ---- SerpApi quota check ----
     if provider.startswith("serpapi") and not MOCK_MODE:
         if not api_key:
-            report.blocked = True
-            report.block_reason = "Brak klucza SERPAPI_API_KEY w pliku .env"
+            if http_needed > 0:
+                report.blocked = True
+                report.block_reason = "Brak klucza SERPAPI_API_KEY w pliku .env"
             return report
 
         account = check_serpapi_account(api_key)
@@ -125,7 +130,15 @@ def calculate_search_cost(
             report.block_reason = f"Nie udało się sprawdzić konta SerpApi: {account['error']}"
             return report
 
-        left = account.get("plan_searches_left", 0)
+        raw_left = (
+            account.get("total_searches_left")
+            if account.get("total_searches_left") is not None
+            else account.get("plan_searches_left", 0)
+        )
+        try:
+            left = int(raw_left or 0)
+        except (ValueError, TypeError):
+            left = 0
         report.serpapi_searches_left = left
         if left < http_needed:
             report.blocked = True
@@ -135,7 +148,10 @@ def calculate_search_cost(
             )
             return report
 
-        report.details.append(f"SerpApi: pozostało {left} zapytań po odjęciu kosztu.")
+        remaining_after = max(0, left - http_needed)
+        report.details.append(
+            f"SerpApi: dostępne {left} zapytań | koszt wyszukiwania: {http_needed} | po odjęciu zostanie: {remaining_after}"
+        )
 
     # ---- Kiwi MCP – no quota, but still honour hard max ----
     if provider == "kiwi_mcp":
@@ -185,12 +201,17 @@ def safe_http_get(
     try:
         resp = _requests.get(url, params=params, timeout=timeout)
         resp.raise_for_status()
-        return resp.json()
+        data = resp.json()
+        if not isinstance(data, dict):
+            raise APIError(_redact_api_key(f"Nieprawidłowa odpowiedź JSON (typ {type(data).__name__}) dla {url}"))
+        return data
     except _requests.exceptions.HTTPError as exc:
-        raise APIError(_redact_api_key(f"HTTP {exc.response.status_code}: {exc.response.text[:300]}")) from exc
+        status = exc.response.status_code if exc.response is not None else "?"
+        body = exc.response.text[:300] if exc.response is not None else str(exc)
+        raise APIError(_redact_api_key(f"HTTP {status}: {body}")) from exc
     except _requests.exceptions.Timeout:
         raise APIError(_redact_api_key(f"Timeout po {timeout}s dla {url}")) from None
-    except _requests.exceptions.RequestException as exc:
+    except (_requests.exceptions.RequestException, ValueError) as exc:
         raise APIError(_redact_api_key(f"Błąd sieciowy: {exc}")) from exc
 
 
@@ -218,10 +239,15 @@ def safe_http_post(
     try:
         resp = _requests.post(url, json=json_body, timeout=timeout)
         resp.raise_for_status()
-        return resp.json()
+        data = resp.json()
+        if not isinstance(data, dict):
+            raise APIError(_redact_api_key(f"Nieprawidłowa odpowiedź JSON (typ {type(data).__name__}) dla {url}"))
+        return data
     except _requests.exceptions.HTTPError as exc:
-        raise APIError(_redact_api_key(f"HTTP {exc.response.status_code}: {exc.response.text[:300]}")) from exc
+        status = exc.response.status_code if exc.response is not None else "?"
+        body = exc.response.text[:300] if exc.response is not None else str(exc)
+        raise APIError(_redact_api_key(f"HTTP {status}: {body}")) from exc
     except _requests.exceptions.Timeout:
         raise APIError(_redact_api_key(f"Timeout po {timeout}s dla {url}")) from None
-    except _requests.exceptions.RequestException as exc:
+    except (_requests.exceptions.RequestException, ValueError) as exc:
         raise APIError(_redact_api_key(f"Błąd sieciowy: {exc}")) from exc

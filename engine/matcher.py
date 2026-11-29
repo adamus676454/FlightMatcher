@@ -23,7 +23,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime
 
-from config import expand_with_metro_siblings
+from config import expand_with_metro_siblings, normalize_iata_list
 
 WEEKDAY_MAP = {0: "Pn", 1: "Wt", 2: "Śr", 3: "Cz", 4: "Pt", 5: "Sb", 6: "Nd"}
 WEEKDAY_INDEX_MAP = {
@@ -73,6 +73,27 @@ def match_roundtrips(
     query_hashes_outbound / query_hashes_inbound : list[str] | None
         Restrict matching to specific cached queries.
     """
+
+    origin_airports = normalize_iata_list(origin_airports)
+    if not origin_airports:
+        return []
+
+    if dest_airports is not None:
+        dest_airports = normalize_iata_list(dest_airports)
+        if not dest_airports:
+            return []
+
+    allowed_out_py: set[int] | None = None
+    if out_weekdays is not None:
+        allowed_out_py = {WEEKDAY_INDEX_MAP[wd] for wd in out_weekdays if wd in WEEKDAY_INDEX_MAP}
+        if not allowed_out_py:
+            return []
+
+    allowed_ret_py: set[int] | None = None
+    if ret_weekdays is not None:
+        allowed_ret_py = {WEEKDAY_INDEX_MAP[wd] for wd in ret_weekdays if wd in WEEKDAY_INDEX_MAP}
+        if not allowed_ret_py:
+            return []
 
     # Build WHERE fragments with isolated parameter lists
     conditions_out = ["o.direction = 'outbound'", "o.currency = 'EUR'"]
@@ -133,6 +154,20 @@ def match_roundtrips(
         conditions_ret.append("r.flight_date <= ?")
         params_ret.append(ret_date_to)
 
+    # Weekday filters in SQL (applied before LIMIT 5000 so weekend combos are never truncated)
+    # SQLite strftime('%w') returns 0=Sun..6=Sat; Python weekday() is 0=Mon..6=Sun -> (py_wd + 1) % 7
+    if allowed_out_py is not None and len(allowed_out_py) < 7:
+        sqlite_out_wds = sorted((wd + 1) % 7 for wd in allowed_out_py)
+        ph_owd = ",".join("?" for _ in sqlite_out_wds)
+        conditions_out.append(f"CAST(strftime('%w', o.flight_date) AS INTEGER) IN ({ph_owd})")
+        params_out.extend(sqlite_out_wds)
+
+    if allowed_ret_py is not None and len(allowed_ret_py) < 7:
+        sqlite_ret_wds = sorted((wd + 1) % 7 for wd in allowed_ret_py)
+        ph_rwd = ",".join("?" for _ in sqlite_ret_wds)
+        conditions_ret.append(f"CAST(strftime('%w', r.flight_date) AS INTEGER) IN ({ph_rwd})")
+        params_ret.extend(sqlite_ret_wds)
+
     # Mock mode filter in SQL (applied before LIMIT)
     if is_mock is not None:
         conditions_out.append("o.is_mock = ?")
@@ -140,16 +175,26 @@ def match_roundtrips(
         conditions_ret.append("r.is_mock = ?")
         params_ret.append(1 if is_mock else 0)
 
-    # Max price filter in SQL (applied before LIMIT)
-    price_cond = ""
-    price_params: list = []
+    # Extra joint SQL filters (max price & airlines, applied before LIMIT)
+    extra_sql_conds: list[str] = []
+    extra_sql_params: list = []
     if max_price_eur is not None:
-        price_cond = "AND (o.price_eur + r.price_eur) <= ?"
-        price_params = [max_price_eur]
+        extra_sql_conds.append("AND (o.price_eur + r.price_eur) <= ?")
+        extra_sql_params.append(max_price_eur)
+
+    if airlines_filter:
+        clean_airlines = [a.strip().lower() for a in airlines_filter if a and a.strip()]
+        if clean_airlines:
+            al_sub = []
+            for af in clean_airlines:
+                al_sub.append("(LOWER(IFNULL(o.airline, '')) LIKE ? OR LOWER(IFNULL(r.airline, '')) LIKE ?)")
+                like_pat = f"%{af}%"
+                extra_sql_params.extend([like_pat, like_pat])
+            extra_sql_conds.append(f"AND ({' OR '.join(al_sub)})")
 
     # Combine params strictly in the order of SQL placeholders:
-    # 1. conditions_out params, 2. conditions_ret params, 3. min_nights, 4. max_nights, 5. max_price
-    params = params_out + params_ret + [min_nights, max_nights] + price_params
+    # 1. conditions_out params, 2. conditions_ret params, 3. min_nights, 4. max_nights, 5. extra_sql_params
+    params = params_out + params_ret + [min_nights, max_nights] + extra_sql_params
 
     origin_join = (
         ""  # flexible: already filtered in WHERE
@@ -180,7 +225,7 @@ def match_roundtrips(
             r.flight_no                                    AS ret_flight_no,
             r.stops                                        AS ret_stops,
             r.orig_metro_group                             AS ret_orig_metro,
-            CAST(julianday(r.flight_date) - julianday(o.flight_date) AS INTEGER) AS nights,
+            CAST(ROUND(julianday(r.flight_date) - julianday(o.flight_date)) AS INTEGER) AS nights,
             o.is_mock OR r.is_mock                         AS is_mock,
             o.provider                                     AS out_provider,
             r.provider                                     AS ret_provider,
@@ -189,12 +234,14 @@ def match_roundtrips(
         FROM flights o
         JOIN flights r
           ON  o.dest_metro_group = r.orig_metro_group
+          AND o.dest_metro_group != ''
+          AND o.is_mock = r.is_mock
           {origin_join}
         WHERE {' AND '.join(conditions_out)}
           AND {' AND '.join(conditions_ret)}
-          AND CAST(julianday(r.flight_date) - julianday(o.flight_date) AS INTEGER) >= ?
-          AND CAST(julianday(r.flight_date) - julianday(o.flight_date) AS INTEGER) <= ?
-          {price_cond}
+          AND CAST(ROUND(julianday(r.flight_date) - julianday(o.flight_date)) AS INTEGER) >= ?
+          AND CAST(ROUND(julianday(r.flight_date) - julianday(o.flight_date)) AS INTEGER) <= ?
+          {' '.join(extra_sql_conds)}
         ORDER BY total_eur ASC
         LIMIT 5000
     """
@@ -203,26 +250,24 @@ def match_roundtrips(
     columns = [desc[0] for desc in cur.description]
     rows = [dict(zip(columns, row)) for row in cur.fetchall()]
 
-    # Post-SQL filters: Weekdays (supporting both PL and EN weekday names)
-    if out_weekdays:
-        allowed_out = {WEEKDAY_INDEX_MAP[wd] for wd in out_weekdays if wd in WEEKDAY_INDEX_MAP}
+    # Post-SQL safeguard filters for weekdays & airlines
+    if allowed_out_py is not None:
         valid_rows = []
         for r in rows:
             try:
                 wd_idx = datetime.strptime(r["out_date"], "%Y-%m-%d").weekday()
-                if wd_idx in allowed_out:
+                if wd_idx in allowed_out_py:
                     valid_rows.append(r)
             except (ValueError, TypeError):
                 valid_rows.append(r)
         rows = valid_rows
 
-    if ret_weekdays:
-        allowed_ret = {WEEKDAY_INDEX_MAP[wd] for wd in ret_weekdays if wd in WEEKDAY_INDEX_MAP}
+    if allowed_ret_py is not None:
         valid_rows = []
         for r in rows:
             try:
                 wd_idx = datetime.strptime(r["ret_date"], "%Y-%m-%d").weekday()
-                if wd_idx in allowed_ret:
+                if wd_idx in allowed_ret_py:
                     valid_rows.append(r)
             except (ValueError, TypeError):
                 valid_rows.append(r)

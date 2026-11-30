@@ -14,9 +14,37 @@ from config import CURRENCY, get_metro_group, normalize_iata_code, normalize_iat
 SERPAPI_BASE_URL = "https://serpapi.com/search"
 
 
-# ---------------------------------------------------------------------------
-# Parameter builders
-# ---------------------------------------------------------------------------
+def _compute_legs_duration_min(legs: list[dict], layovers: list[dict] | None = None) -> int | None:
+    """Compute leg duration in minutes from segment durations + layovers or endpoint timestamps."""
+    seg_total = 0
+    all_have_dur = True
+    for leg in legs:
+        d = leg.get("duration")
+        if isinstance(d, (int, float)) and d > 0:
+            seg_total += int(round(d))
+        else:
+            all_have_dur = False
+            break
+    if all_have_dur and seg_total > 0:
+        for lay in (layovers or []):
+            if isinstance(lay, dict) and isinstance(lay.get("duration"), (int, float)) and lay["duration"] > 0:
+                seg_total += int(round(lay["duration"]))
+        return seg_total
+
+    if legs:
+        dep_t = str((legs[0].get("departure_airport") or {}).get("time") or "").strip()
+        arr_t = str((legs[-1].get("arrival_airport") or {}).get("time") or "").strip()
+        if len(dep_t) >= 16 and len(arr_t) >= 16:
+            try:
+                dt1 = datetime.strptime(dep_t[:16], "%Y-%m-%d %H:%M")
+                dt2 = datetime.strptime(arr_t[:16], "%Y-%m-%d %H:%M")
+                diff = int(round((dt2 - dt1).total_seconds() / 60.0))
+                if 15 <= diff <= 2880:
+                    return diff
+            except ValueError:
+                pass
+    return None
+
 
 def build_google_flights_params(
     departure_id: str,
@@ -31,10 +59,7 @@ def build_google_flights_params(
     gl: str = "pl",
     stops: int | None = None,
 ) -> dict:
-    """Build query params dict for SerpApi google_flights engine.
-
-    departure_id/arrival_id accept up to 6 IATA codes comma-separated.
-    """
+    """Build query params dict for SerpApi google_flights engine."""
     clean_dep = ",".join(normalize_iata_list(str(departure_id).split(",")))
     clean_arr = ",".join(normalize_iata_list(str(arrival_id).split(",")))
     params = {
@@ -56,10 +81,6 @@ def build_google_flights_params(
     return params
 
 
-# ---------------------------------------------------------------------------
-# Chunking helpers
-# ---------------------------------------------------------------------------
-
 def chunk_airports(airports: list[str], max_per_chunk: int = 6) -> list[list[str]]:
     """Split a list of airport codes into chunks of max 6 for google_flights."""
     clean = normalize_iata_list(airports)
@@ -69,37 +90,17 @@ def chunk_airports(airports: list[str], max_per_chunk: int = 6) -> list[list[str
     ]
 
 
-# ---------------------------------------------------------------------------
-# Response parsers
-# ---------------------------------------------------------------------------
-
 def parse_google_flights_response(
     data: dict,
     direction: str = "outbound",
     query_date: str = "",
     return_date: str = "",
 ) -> list[dict]:
-    """Parse google_flights SerpApi response into normalised flight dicts.
-
-    Parameters
-    ----------
-    data : dict
-        Raw JSON response from SerpApi.
-    direction : str
-        'outbound', 'inbound', or 'roundtrip'.
-    query_date : str
-        The outbound_date used in the query (for context).
-    return_date : str
-        The return_date used in the query (for roundtrip).
-
-    Returns list of flight dicts ready for DB storage.
-    """
+    """Parse google_flights SerpApi response into normalised flight dicts."""
     if not isinstance(data, dict):
         return []
 
     flights = []
-
-    # google_flights returns best_flights + other_flights
     all_results = (data.get("best_flights") or []) + (data.get("other_flights") or [])
 
     for result in all_results:
@@ -109,7 +110,6 @@ def parse_google_flights_response(
         if not legs:
             continue
 
-        # Price validation: reject offers with price <= 0, None, or non-numeric
         raw_price = result.get("price")
         if raw_price is None:
             continue
@@ -120,7 +120,6 @@ def parse_google_flights_response(
         if price_val <= 0:
             continue
 
-        # Extract endpoints
         first_leg = legs[0]
         last_leg = legs[-1]
 
@@ -131,14 +130,10 @@ def parse_google_flights_response(
         if len(orig) != 3 or len(dest) != 3:
             continue
 
-        # Departure/arrival times
         dep_time_full = str(dep_apt_obj.get("time") or "")
         arr_time_full = str(arr_apt_obj.get("time") or "")
 
-        # Date from departure info
-        dep_date = ""
-        if dep_time_full and len(dep_time_full) >= 10:
-            dep_date = dep_time_full[:10]  # YYYY-MM-DD
+        dep_date = dep_time_full[:10] if len(dep_time_full) >= 10 else ""
         dep_time = dep_time_full[11:16] if len(dep_time_full) >= 16 else ""
         arr_time = arr_time_full[11:16] if len(arr_time_full) >= 16 else ""
 
@@ -147,15 +142,16 @@ def parse_google_flights_response(
         if not dep_date:
             continue
 
-        # Airline info (first segment)
         airline = str(first_leg.get("airline") or "").strip()
         flight_no = first_leg.get("flight_number")
-
-        # Stops
         stops = len(legs) - 1
 
-        # Duration
-        duration_min = result.get("total_duration", 0)
+        raw_total_dur = result.get("total_duration")
+        out_leg_dur = _compute_legs_duration_min(legs, result.get("layovers"))
+        if isinstance(raw_total_dur, (int, float)) and raw_total_dur > 0:
+            duration_min: int | None = int(round(raw_total_dur))
+        else:
+            duration_min = out_leg_dur
 
         flight = {
             "provider": "serpapi_gf",
@@ -178,8 +174,10 @@ def parse_google_flights_response(
             "is_mock": False,
         }
 
-        # For round-trip results, also extract return leg info
         if direction == "roundtrip":
+            out_dur_val = out_leg_dur or duration_min
+            if out_dur_val:
+                flight["outbound_duration_min"] = out_dur_val
             ret_flights = [rf for rf in (result.get("return_flights") or []) if isinstance(rf, dict)]
             if ret_flights:
                 ret_first = ret_flights[0]
@@ -196,8 +194,12 @@ def parse_google_flights_response(
                 flight["return_airline"] = str(ret_first.get("airline") or "").strip()
                 flight["return_flight_no"] = str(ret_first.get("flight_number", "")).strip() if ret_first.get("flight_number") else ""
                 flight["return_stops"] = len(ret_flights) - 1
+                ret_dur_val = _compute_legs_duration_min(ret_flights, result.get("return_layovers"))
+                if ret_dur_val:
+                    flight["return_duration_min"] = ret_dur_val
+                if out_dur_val and ret_dur_val:
+                    flight["duration_min"] = out_dur_val + ret_dur_val
             else:
-                # Default return values based on query
                 flight["return_orig"] = dest
                 flight["return_dest"] = orig
                 flight["return_date"] = return_date
@@ -207,7 +209,6 @@ def parse_google_flights_response(
                 flight["return_flight_no"] = ""
                 flight["return_stops"] = 0
 
-            # Calculate nights
             ret_d = flight.get("return_date") or return_date
             if not flight.get("return_date") and return_date:
                 flight["return_date"] = return_date

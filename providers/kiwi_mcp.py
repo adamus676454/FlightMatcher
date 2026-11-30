@@ -10,6 +10,7 @@ Response: SSE (text/event-stream) with JSON-RPC result in data: lines
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 
 import requests as _requests
@@ -17,6 +18,80 @@ import requests as _requests
 from config import get_metro_group, normalize_iata_code
 
 KIWI_MCP_URL = "https://mcp.kiwi.com"
+
+
+def _parse_duration_field(val) -> int | None:
+    """Convert numeric seconds/minutes or '2h 15m' strings into positive minutes."""
+    if val is None:
+        return None
+    if isinstance(val, (int, float)):
+        if val <= 0:
+            return None
+        # Kiwi conventions: *Seconds fields or large integers (> 900) are seconds
+        if val >= 900:
+            return max(1, int(round(val / 60.0)))
+        return int(round(val))
+    if isinstance(val, str):
+        s = val.strip().lower()
+        if not s:
+            return None
+        if s.isdigit():
+            num = int(s)
+            return max(1, int(round(num / 60.0))) if num >= 900 else (num if num > 0 else None)
+        hm = re.search(r"(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?", s)
+        if hm and (hm.group(1) or hm.group(2)):
+            mins = int(hm.group(1) or 0) * 60 + int(hm.group(2) or 0)
+            return mins if mins > 0 else None
+    return None
+
+
+def _extract_kiwi_leg_duration_min(leg: dict, segs: list[dict]) -> int | None:
+    """Extract leg duration in minutes from explicit fields, segment sums, or ISO timestamps."""
+    for sec_key in ("durationInSeconds", "durationSeconds", "totalDurationSeconds"):
+        raw_s = leg.get(sec_key)
+        if isinstance(raw_s, (int, float)) and raw_s > 0:
+            return max(1, int(round(raw_s / 60.0)))
+
+    for min_key in ("durationMinutes", "duration_min"):
+        raw_m = leg.get(min_key)
+        if isinstance(raw_m, (int, float)) and raw_m > 0:
+            return int(round(raw_m))
+
+    if "duration" in leg:
+        parsed_d = _parse_duration_field(leg.get("duration"))
+        if parsed_d:
+            return parsed_d
+
+    # Segment-level durations if all segments expose them
+    if segs:
+        seg_mins = []
+        for s in segs:
+            sm = None
+            for k in ("durationInSeconds", "durationSeconds"):
+                if isinstance(s.get(k), (int, float)) and s[k] > 0:
+                    sm = max(1, int(round(s[k] / 60.0)))
+                    break
+            if sm is None and "duration" in s:
+                sm = _parse_duration_field(s.get("duration"))
+            if sm:
+                seg_mins.append(sm)
+        if seg_mins and len(seg_mins) == len(segs) == 1:
+            return seg_mins[0]
+
+    # Compute from ISO timestamps (departureTimeUTC/arrivalTimeUTC preferred, else local ISO)
+    dep_s = str(leg.get("departureTimeUTC") or leg.get("departureTime") or "").strip()
+    arr_s = str(leg.get("arrivalTimeUTC") or leg.get("arrivalTime") or "").strip()
+    if dep_s and arr_s:
+        try:
+            dt_dep = datetime.fromisoformat(dep_s.replace("Z", "+00:00"))
+            dt_arr = datetime.fromisoformat(arr_s.replace("Z", "+00:00"))
+            diff_m = int(round((dt_arr - dt_dep).total_seconds() / 60.0))
+            if 15 <= diff_m <= 2880:
+                return diff_m
+        except ValueError:
+            pass
+
+    return None
 
 
 class KiwiMCPClient:
@@ -44,7 +119,6 @@ class KiwiMCPClient:
         resp = self._session.post(KIWI_MCP_URL, json=payload, timeout=timeout)
         resp.raise_for_status()
 
-        # Check for session header
         sid = resp.headers.get("Mcp-Session-Id") or resp.headers.get("mcp-session-id")
         if sid:
             self._session.headers["Mcp-Session-Id"] = sid
@@ -52,7 +126,6 @@ class KiwiMCPClient:
         ct = resp.headers.get("Content-Type", "")
 
         if "text/event-stream" in ct:
-            # SSE: find data: line with matching JSON-RPC id, or last valid message
             last_msg = None
             req_id = payload.get("id")
             for line in resp.text.splitlines():
@@ -66,7 +139,6 @@ class KiwiMCPClient:
                         continue
             return last_msg
         else:
-            # Plain JSON
             parsed = resp.json()
             return parsed if isinstance(parsed, dict) else {}
 
@@ -75,7 +147,6 @@ class KiwiMCPClient:
         if self._initialized:
             return
 
-        # Step 1: initialize
         self._post({
             "jsonrpc": "2.0",
             "id": self._next_id(),
@@ -87,7 +158,6 @@ class KiwiMCPClient:
             },
         })
 
-        # Step 2: notifications/initialized
         try:
             self._session.post(
                 KIWI_MCP_URL,
@@ -95,7 +165,7 @@ class KiwiMCPClient:
                 timeout=10,
             )
         except Exception:
-            pass  # notification is fire-and-forget
+            pass
 
         self._initialized = True
 
@@ -115,28 +185,9 @@ class KiwiMCPClient:
         currency: str = "EUR",
         max_sector_stopovers: int | None = None,
     ) -> dict:
-        """Call search-flight tool and return raw parsed result.
-
-        Parameters
-        ----------
-        fly_from, fly_to : str
-            Single IATA codes (Kiwi MCP does NOT accept comma-separated).
-        departure_date : str
-            ISO format YYYY-MM-DD (converted to dd/mm/yyyy internally).
-        departure_date_to : str | None
-            End of departure date range (YYYY-MM-DD).
-        return_date : str | None
-            ISO format YYYY-MM-DD.
-        return_date_to : str | None
-            End of return date range (YYYY-MM-DD).
-        departure_flex_days, return_flex_days : int
-            ±days around departure/return dates. Use 0 if date_to is provided.
-        nights_in_dst_from, nights_in_dst_to : int | None
-            Min/max nights at destination (makes it a return search).
-        """
+        """Call search-flight tool and return raw parsed result."""
         self.initialize()
 
-        # Convert YYYY-MM-DD to dd/mm/yyyy
         def _to_kiwi_date(iso_date: str) -> str:
             dt = datetime.strptime(iso_date, "%Y-%m-%d")
             return dt.strftime("%d/%m/%Y")
@@ -186,14 +237,10 @@ class KiwiMCPClient:
 
 
 def parse_kiwi_response(raw: dict, fly_from: str, fly_to: str) -> list[dict]:
-    """Parse Kiwi MCP JSON-RPC response into normalised flight dicts.
-
-    Returns a list of round-trip offer dicts ready for display or caching.
-    """
+    """Parse Kiwi MCP JSON-RPC response into normalised flight dicts (including durations)."""
     if not isinstance(raw, dict):
         return []
 
-    # Check for JSON-RPC error
     if "error" in raw:
         err = raw["error"]
         raise RuntimeError(f"Kiwi MCP JSON-RPC error: {err}")
@@ -213,7 +260,6 @@ def parse_kiwi_response(raw: dict, fly_from: str, fly_to: str) -> list[dict]:
     if not content:
         return []
 
-    # Find the text content with JSON data
     data = None
     for c in content:
         if isinstance(c, dict) and c.get("type") == "text":
@@ -234,7 +280,6 @@ def parse_kiwi_response(raw: dict, fly_from: str, fly_to: str) -> list[dict]:
     for it in itineraries:
         if not isinstance(it, dict):
             continue
-        # Price validation: skip offers with price <= 0 or non-numeric
         raw_price = it.get("price")
         if raw_price is None:
             continue
@@ -250,7 +295,6 @@ def parse_kiwi_response(raw: dict, fly_from: str, fly_to: str) -> list[dict]:
             continue
         ib = it.get("inbound") if isinstance(it.get("inbound"), dict) else None
 
-        # Outbound segments
         ob_segs = [s for s in (ob.get("segments") or []) if isinstance(s, dict)]
         ob_from = normalize_iata_code((ob_segs[0].get("from") if ob_segs else None) or fallback_from)
         ob_to = normalize_iata_code((ob_segs[-1].get("to") if ob_segs else None) or fallback_to)
@@ -266,6 +310,13 @@ def parse_kiwi_response(raw: dict, fly_from: str, fly_to: str) -> list[dict]:
         except (ValueError, TypeError):
             ob_stops = max(0, len(ob_segs) - 1)
 
+        ob_dur_min = _extract_kiwi_leg_duration_min(ob, ob_segs)
+        itin_total_dur: int | None = None
+        if isinstance(it.get("totalDurationSeconds"), (int, float)) and it["totalDurationSeconds"] > 0:
+            itin_total_dur = max(1, int(round(it["totalDurationSeconds"] / 60.0)))
+        elif "duration" in it:
+            itin_total_dur = _parse_duration_field(it.get("duration"))
+
         flight = {
             "provider": "kiwi_mcp",
             "direction": "roundtrip" if ib else "oneway",
@@ -277,6 +328,7 @@ def parse_kiwi_response(raw: dict, fly_from: str, fly_to: str) -> list[dict]:
             "price_formatted": it.get("priceFormatted") or "",
             "currency": data.get("currency") or "EUR",
             "stops": ob_stops,
+            "outbound_duration_min": ob_dur_min,
             "booking_url": it.get("bookingUrl") or "",
             "outbound_date": ob_dep[:10] if len(ob_dep) >= 10 else "",
             "outbound_dep_time": ob_dep[11:16] if len(ob_dep) >= 16 else "",
@@ -300,6 +352,8 @@ def parse_kiwi_response(raw: dict, fly_from: str, fly_to: str) -> list[dict]:
             except (ValueError, TypeError):
                 ib_stops = max(0, len(ib_segs) - 1)
 
+            ib_dur_min = _extract_kiwi_leg_duration_min(ib, ib_segs)
+
             flight["return_orig_airport"] = ib_from
             flight["return_dest_airport"] = ib_to
             flight["return_date"] = ib_dep[:10] if len(ib_dep) >= 10 else ""
@@ -308,8 +362,13 @@ def parse_kiwi_response(raw: dict, fly_from: str, fly_to: str) -> list[dict]:
             flight["return_airline"] = str(ib_carrier).strip()
             flight["return_flight_no"] = str(ib_flight_no).strip()
             flight["return_stops"] = ib_stops
+            flight["return_duration_min"] = ib_dur_min
+            flight["duration_min"] = (
+                (ob_dur_min + ib_dur_min)
+                if (ob_dur_min is not None and ib_dur_min is not None)
+                else (itin_total_dur or ob_dur_min or ib_dur_min)
+            )
 
-            # Calculate nights
             if flight["outbound_date"] and flight["return_date"]:
                 try:
                     d_out = datetime.strptime(flight["outbound_date"], "%Y-%m-%d")
@@ -321,6 +380,7 @@ def parse_kiwi_response(raw: dict, fly_from: str, fly_to: str) -> list[dict]:
                 flight["nights"] = None
         else:
             flight["nights"] = None
+            flight["duration_min"] = ob_dur_min or itin_total_dur
 
         flights.append(flight)
 
@@ -331,11 +391,7 @@ def count_kiwi_queries(
     origin_airports: list[str],
     dest_airports: list[str],
 ) -> int:
-    """Calculate how many Kiwi MCP calls are needed.
-
-    Kiwi MCP does NOT accept comma-separated airports –
-    we must send one call per (origin, destination) pair.
-    """
+    """Calculate how many Kiwi MCP calls are needed (1 per distinct origin×dest pair)."""
     count = 0
     for o in origin_airports:
         for d in dest_airports:

@@ -35,6 +35,7 @@ from config import (
     expand_with_metro_siblings,
     get_city_name,
     get_country_name,
+    get_metro_group,
     normalize_iata_list,
 )
 from engine import db, safety
@@ -288,18 +289,40 @@ UI_TEXT = {
         "preset_saved_searches": "Saved & Recent Searches (saved_searches)",
         "preset_all_records": "All Records (including MOCK)",
         "fav_panel_title": "★ Favorites & Search History (Local SQLite — 0 API)",
-        "fav_select_label": "Saved & recent searches",
+        "fav_tab_label": "★ Favorites",
+        "hist_tab_label": "Search History",
+        "fav_select_label": "Saved ★ Favorites",
+        "hist_select_label": "Recent Search History",
         "fav_load_btn": "Load & Match from SQLite (0 API)",
-        "fav_delete_btn": "Delete",
+        "fav_delete_btn": "Delete Favorite",
+        "hist_delete_btn": "Delete History Item",
+        "hist_clear_btn": "Clear History (keep ★ Favorites)",
+        "hist_promote_btn": "★ Promote to Favorites",
+        "hist_promote_name_ph": "Optional custom name for ★ Favorite",
         "fav_name_label": "Optional custom name for Favorite",
         "fav_save_btn": "★ Save current criteria to Favorites",
-        "fav_empty": "No saved or recent searches yet for this tab.",
+        "fav_empty": "No ★ Favorites saved yet for this filter.",
+        "hist_empty": "Search history is empty for this filter.",
+        "grp_mode_label": "Grouping / View mode",
+        "grp_opt_all": "All offers (no grouping)",
+        "grp_opt_dest_iata": "Cheapest per Destination Airport (IATA)",
+        "grp_opt_dest_metro": "Cheapest per City / Metro Area",
+        "grp_opt_dest_date": "Cheapest per Destination + Dep Date",
         "col_total_eur": "Total (€)",
         "col_out_eur": "Outbound (€)",
         "col_ret_eur": "Return (€)",
         "col_price_eur": "Price (€)",
         "col_nights": "Nights",
         "col_stops": "Stops",
+        "col_duration": "Duration",
+        "flt_max_stops": "Max stops / leg",
+        "flt_max_dur": "Max leg duration",
+        "snap_save_btn": "Save Snapshot (Price Watch)",
+        "snap_name_placeholder": "Optional snapshot label (e.g. Friday baseline)",
+        "snap_compare_label": "Price Watch — Compare against saved snapshot",
+        "snap_none_opt": "None (current offers only)",
+        "snap_expander_title": "Price Watch — Saved Result Snapshots & Price Delta Comparison (click to expand)",
+        "preset_snapshots": "Saved Snapshots (Price Watch)",
         "mode": "Mode",
         "mode_oneway": "One-Way + Matcher",
         "mode_rt": "Round-Trip",
@@ -380,7 +403,7 @@ UI_TEXT = {
         "col_filter_title": "Wyodrębnij wartości w kolumnach (np. tylko BCN, CTA w dowolnej kolumnie)",
         "col_filter_select_cols": "Wybierz kolumny do filtrowania",
         "sql_expander_title": "Baza Cache SQLite — Interaktywna Konsola SQL i Szybkie Filtry (kliknij, aby rozwinąć)",
-        "sql_caption": "Steruj tabelą za pomocą przycisków lub wpisz własne zapytanie SQL (dostępne tabele: `flights`, `query_cache`, `price_history`, `saved_searches`).",
+        "sql_caption": "Steruj tabelą za pomocą przycisków lub wpisz własne zapytanie SQL (dostępne tabele: `flights`, `query_cache`, `price_history`, `saved_searches`, `saved_snapshots`, `snapshot_items`).",
         "sql_editor_label": "Zapytanie SQL (tylko SELECT / WITH / PRAGMA — zatwierdź Ctrl+Enter):",
         "sql_rows_displayed": "Wyświetlono wierszy:",
         "preset_all_live": "Wszystkie loty LIVE (od najtańszych)",
@@ -393,18 +416,40 @@ UI_TEXT = {
         "preset_saved_searches": "Ulubione i Historia Wyszukiwań (saved_searches)",
         "preset_all_records": "Wszystkie rekordy (łącznie z MOCK)",
         "fav_panel_title": "★ Ulubione i Historia Wyszukiwań (Local SQLite — 0 API)",
-        "fav_select_label": "Zapisane i ostatnie wyszukiwania",
+        "fav_tab_label": "★ Ulubione",
+        "hist_tab_label": "Historia",
+        "fav_select_label": "Zapisane ★ Ulubione",
+        "hist_select_label": "Ostatnia Historia Wyszukiwań",
         "fav_load_btn": "Wczytaj i dopasuj z SQLite (0 API)",
-        "fav_delete_btn": "Usuń",
+        "fav_delete_btn": "Usuń z Ulubionych",
+        "hist_delete_btn": "Usuń wpis z historii",
+        "hist_clear_btn": "Wyczyść historię (zachowaj ★)",
+        "hist_promote_btn": "★ Dodaj do Ulubionych",
+        "hist_promote_name_ph": "Opcjonalna nazwa dla ★ Ulubionego",
         "fav_name_label": "Opcjonalna nazwa dla Ulubionego",
         "fav_save_btn": "★ Zapisz obecne w Ulubionych",
-        "fav_empty": "Brak zapisanych lub ostatnich wyszukiwań dla tej zakładki.",
+        "fav_empty": "Brak zapisanych ★ Ulubionych dla tego filtra.",
+        "hist_empty": "Historia wyszukiwań jest pusta dla tego filtra.",
+        "grp_mode_label": "Grupowanie / Tryb widoku",
+        "grp_opt_all": "Wszystkie oferty (bez grupowania)",
+        "grp_opt_dest_iata": "Najtańsza wg lotniska docelowego (IATA)",
+        "grp_opt_dest_metro": "Najtańsza wg miasta / grupy Metro",
+        "grp_opt_dest_date": "Najtańsza wg lotniska + daty wylotu",
         "col_total_eur": "Total (€)",
         "col_out_eur": "Wylot (€)",
         "col_ret_eur": "Powrót (€)",
         "col_price_eur": "Cena (€)",
         "col_nights": "Noce",
         "col_stops": "Przesiadki",
+        "col_duration": "Czas lotu",
+        "flt_max_stops": "Maks. przesiadek / odc.",
+        "flt_max_dur": "Maks. czas odcinka",
+        "snap_save_btn": "Zapisz Snapshot (Price Watch)",
+        "snap_name_placeholder": "Opcjonalna nazwa snapshotu (np. baza piątek)",
+        "snap_compare_label": "Price Watch — Porównaj z zapisanym snapshotem",
+        "snap_none_opt": "Brak (tylko bieżące oferty)",
+        "snap_expander_title": "Price Watch — Zapisane Snapshoty Wyników i Porównanie Zmian Cen (kliknij, aby rozwinąć)",
+        "preset_snapshots": "Zapisane Snapshoty (Price Watch)",
         "mode": "Tryb",
         "mode_oneway": "One-Way + Matcher",
         "mode_rt": "Round-Trip",
@@ -475,15 +520,16 @@ def _init_state():
         "mock_toggle_main": False,
         "lang": "EN",
         "lang_selector_top": "EN",
-        "sidebar_max_http_calls": 4,
+        "sidebar_max_http_calls": safety.DEFAULT_MAX_CALLS_PER_SEARCH,
         "sidebar_cache_ttl": 72,
         "sidebar_serpapi_key": SERPAPI_API_KEY,
+        "last_active_engine_tab": "kiwi",
         "kb_maxp": 200,
         "cb_maxp": 200,
         "ec_flex": False,
         "cb_flex": False,
-        "ec_metro_expand": True,
-        "cb_metro_expand": True,
+        "ec_metro_expand": False,
+        "cb_metro_expand": False,
         "ec_mode": "One-Way + Matcher",
     }
     for p in _TAB_PREFIXES:
@@ -494,16 +540,19 @@ def _init_state():
             f"{p}_orig_airports_ms": [],
             f"_saved_{p}_orig_groups": [],
             f"_saved_{p}_orig_airports": [],
+            f"_removed_{p}_orig_airports": [],
             f"{p}_dreg_groups": [],
             f"{p}_dreg_prev_groups": [],
             f"{p}_dreg_airports_ms": [],
             f"_saved_{p}_dreg_groups": [],
             f"_saved_{p}_dreg_airports": [],
+            f"_removed_{p}_dreg_airports": [],
             f"{p}_dmet_groups": [],
             f"{p}_dmet_prev_groups": [],
             f"{p}_dmet_airports_ms": [],
             f"_saved_{p}_dmet_groups": [],
             f"_saved_{p}_dmet_airports": [],
+            f"_removed_{p}_dmet_airports": [],
             f"{p}_df": default_df,
             f"{p}_dt": default_dt,
             f"{p}_rf": default_rf,
@@ -544,6 +593,8 @@ def _on_mock_toggle_change() -> None:
     st.session_state["kiwi_results"] = None
     st.session_state["exact_results"] = None
     st.session_state["combined_results"] = None
+    for pfx in ("kb", "ec", "ec_rt", "ec_rtl", "cb"):
+        st.session_state.pop(f"{pfx}_group_mode", None)
     _clear_local_filter_state()
 
 
@@ -594,10 +645,12 @@ def _on_airport_groups_change(
     groups_key = f"{src_prefix}_groups"
     prev_groups_key = f"{src_prefix}_prev_groups"
     apts_key = f"{src_prefix}_airports_ms"
+    rem_key = f"_removed_{src_prefix}_airports"
 
     selected_groups = [g for g in st.session_state.get(groups_key, []) if g in groups]
     prev_groups = list(st.session_state.get(prev_groups_key, []))
     current_apts = normalize_iata_list(st.session_state.get(apts_key, []))
+    removed_manual = set(normalize_iata_list(st.session_state.get(rem_key, [])))
 
     if selected_groups != prev_groups:
         added_groups = [g for g in selected_groups if g not in prev_groups]
@@ -607,15 +660,19 @@ def _on_airport_groups_change(
             for code in normalize_iata_list(groups.get(g, [])):
                 if code not in current_apts:
                     current_apts.append(code)
+                removed_manual.discard(code)
 
         removed_codes = {code for g in removed_groups for code in normalize_iata_list(groups.get(g, []))}
         still_active_codes = {code for g in selected_groups for code in normalize_iata_list(groups.get(g, []))}
         codes_to_remove = removed_codes - still_active_codes
         current_apts = [c for c in current_apts if c not in codes_to_remove]
+        removed_manual -= codes_to_remove
 
         st.session_state[apts_key] = current_apts
         st.session_state[prev_groups_key] = list(selected_groups)
 
+    rem_clean = sorted(removed_manual)
+    st.session_state[rem_key] = rem_clean
     st.session_state[f"_saved_{src_prefix}_groups"] = list(selected_groups)
     st.session_state[f"_saved_{src_prefix}_airports"] = list(current_apts)
 
@@ -625,17 +682,49 @@ def _on_airport_groups_change(
         st.session_state[f"{peer}_airports_ms"] = list(current_apts)
         st.session_state[f"_saved_{peer}_groups"] = list(selected_groups)
         st.session_state[f"_saved_{peer}_airports"] = list(current_apts)
+        st.session_state[f"_removed_{peer}_airports"] = list(rem_clean)
 
 
 def _on_airports_ms_change(src_prefix: str, peer_prefixes: tuple[str, ...]) -> None:
-    """Sync manual airport multiselect edits to all peer tabs without losing group alignment."""
+    """Sync manual airport multiselect edits (including explicit removals) to all peer tabs."""
+    prev_apts = set(normalize_iata_list(st.session_state.get(f"_saved_{src_prefix}_airports", [])))
     current_apts = normalize_iata_list(st.session_state.get(f"{src_prefix}_airports_ms", []))
+    cur_set = set(current_apts)
+
+    removed_set = set(normalize_iata_list(st.session_state.get(f"_removed_{src_prefix}_airports", [])))
+    newly_removed = prev_apts - cur_set
+    removed_set.update(newly_removed)
+    removed_set -= cur_set  # re-adding an airport clears its exclusion
+    rem_clean = sorted(removed_set)
+
     st.session_state[f"{src_prefix}_airports_ms"] = current_apts
     st.session_state[f"_saved_{src_prefix}_airports"] = list(current_apts)
+    st.session_state[f"_removed_{src_prefix}_airports"] = rem_clean
     for peer in peer_prefixes:
         st.session_state[f"{peer}_airports_ms"] = list(current_apts)
         st.session_state[f"{peer}_prev_groups"] = list(st.session_state.get(f"{peer}_groups", []))
         st.session_state[f"_saved_{peer}_airports"] = list(current_apts)
+        st.session_state[f"_removed_{peer}_airports"] = list(rem_clean)
+
+
+def _resolve_active_dests(
+    selected_dests: list[str],
+    metro_expand: bool,
+    key_prefix: str,
+    groups_dict: dict[str, list[str]],
+) -> tuple[list[str], list[str]]:
+    """Compute (active_dests, excluded_dests) respecting explicit user airport removals."""
+    clean_sel = normalize_iata_list(selected_dests)
+    sel_set = set(clean_sel)
+    active_groups = [g for g in st.session_state.get(f"{key_prefix}_groups", []) if g in groups_dict]
+    preset_codes = set(normalize_iata_list([c for g in active_groups for c in groups_dict.get(g, [])]))
+    manual_removed = set(normalize_iata_list(st.session_state.get(f"_removed_{key_prefix}_airports", [])))
+    excluded = sorted((preset_codes - sel_set) | (manual_removed - sel_set))
+    if metro_expand:
+        active = expand_with_metro_siblings(clean_sel, excluded_airports=excluded)
+    else:
+        active = clean_sel
+    return active, excluded
 
 
 def _reset_query_forms() -> None:
@@ -653,6 +742,7 @@ def _reset_query_forms() -> None:
             st.session_state[f"{p}_{kind}_airports_ms"] = []
             st.session_state[f"_saved_{p}_{kind}_groups"] = []
             st.session_state[f"_saved_{p}_{kind}_airports"] = []
+            st.session_state[f"_removed_{p}_{kind}_airports"] = []
 
     default_src = t("region")
     for p in _TAB_PREFIXES:
@@ -675,24 +765,31 @@ def _reset_query_forms() -> None:
     st.session_state["cb_maxp"] = 200
     st.session_state["ec_flex"] = False
     st.session_state["cb_flex"] = False
-    st.session_state["ec_metro_expand"] = True
-    st.session_state["cb_metro_expand"] = True
+    st.session_state["ec_metro_expand"] = False
+    st.session_state["cb_metro_expand"] = False
     st.session_state["ec_mode"] = t("mode_oneway")
     st.session_state["kiwi_results"] = None
     st.session_state["exact_results"] = None
     st.session_state["combined_results"] = None
+    for pfx in ("kb", "ec", "ec_rt", "ec_rtl", "cb"):
+        st.session_state.pop(f"{pfx}_group_mode", None)
     _clear_local_filter_state()
 
 
 def _inject_calendar_locale_sync(lang: str) -> None:
-    """Synchronize BaseWeb date_input calendar popups with the selected UI language (EN or PL)."""
+    """Event-driven calendar popup locale sync (zero background setInterval polling)."""
     html_code = f"""
         <script>
         (function() {{
             const pWin = window.parent;
             const pDoc = pWin.document;
+            const prevLang = pWin._fmTargetLang;
             pWin._fmTargetLang = "{lang}";
             pDoc.documentElement.lang = "{lang}" === "EN" ? "en" : "pl";
+
+            if (pWin._fmCalInstalled && prevLang === "{lang}") {{
+                return;
+            }}
 
             if (!pWin._origDateTimeFormat) {{
                 pWin._origDateTimeFormat = pWin.Intl.DateTimeFormat;
@@ -772,30 +869,35 @@ def _inject_calendar_locale_sync(lang: str) -> None:
             }}
 
             function scanPopovers() {{
+                pWin._fmCalRafPending = false;
                 const roots = pDoc.querySelectorAll(
                     '[data-baseweb="calendar"], [data-baseweb="calendar-header"]'
                 );
-                roots.forEach(translateCalendarRoot);
+                if (roots.length > 0) {{
+                    roots.forEach(translateCalendarRoot);
+                }}
             }}
 
+            if (pWin._fmCalInterval) {{
+                clearInterval(pWin._fmCalInterval);
+                pWin._fmCalInterval = null;
+            }}
             if (pWin._fmCalObserver) {{
                 pWin._fmCalObserver.disconnect();
             }}
             pWin._fmCalObserver = new MutationObserver(() => {{
-                scanPopovers();
-                setTimeout(scanPopovers, 30);
-                setTimeout(scanPopovers, 100);
+                if (pWin._fmCalRafPending) return;
+                if (!pDoc.querySelector('[data-baseweb="calendar"], [data-baseweb="calendar-header"]')) {{
+                    return;
+                }}
+                pWin._fmCalRafPending = true;
+                pWin.requestAnimationFrame(scanPopovers);
             }});
             pWin._fmCalObserver.observe(pDoc.body, {{
                 childList: true,
-                subtree: true,
-                characterData: true
+                subtree: true
             }});
-
-            if (pWin._fmCalInterval) {{
-                clearInterval(pWin._fmCalInterval);
-            }}
-            pWin._fmCalInterval = setInterval(scanPopovers, 100);
+            pWin._fmCalInstalled = true;
             scanPopovers();
         }})();
         </script>
@@ -898,14 +1000,29 @@ def _parse_iso_date(val: str | None, fallback_date):
         return fallback_date
 
 
+# Legacy region presets preserved for accurate removed-airport exclusion on older history rows
+_LEGACY_DESTINATION_REGIONS: dict[str, list[str]] = {
+    "ITALY_ISLANDS": ["CTA", "CIY", "PMO", "TPS", "CAG", "AHO", "OLB", "LMP"],
+    "GREECE_ISLANDS": ["CHQ", "HER", "RHO", "KGS", "JTR", "JMK", "CFU", "ZTH", "EFL", "JSI", "MJT", "SMI"],
+    "MAGHREB_MOROCCO": ["RAK", "AGA", "ESU", "CMN", "RBA", "FEZ", "TNG", "NDR", "OUD", "TTU"],
+}
+
+
 def _apply_saved_profile_to_session(tab_target: str, params: dict) -> None:
-    """Populate Streamlit session_state for ALL 3 tabs (kb/ec/cb) and trigger 0-API SQLite load."""
+    """Populate Streamlit session_state deterministically across ALL 3 tabs (kb/ec/cb) and queue 0-API SQLite load."""
     today = datetime.now().date()
     orig_groups = [g for g in params.get("origin_groups", []) if g in ORIGIN_GROUPS]
     orig_apts = normalize_iata_list(params.get("origins", []))
     dest_src = "metro" if params.get("dest_source") == "metro" else "region"
     dest_src_label = t("region") if dest_src == "region" else t("metro")
     dest_apts = normalize_iata_list(params.get("dests", []))
+    dest_set = set(dest_apts)
+    raw_dest_groups = list(params.get("dest_groups", []) or [])
+    explicit_excl = set(normalize_iata_list(params.get("excluded_dests", [])))
+
+    # Only enable metro_expand when explicitly marked by user; legacy rows saved under the old True default
+    # must NEVER silently re-inject unselected metro siblings (e.g. TPS -> PMO via SICILY_WEST).
+    me_val = bool(params.get("metro_expand", False)) if params.get("metro_expand_explicit") else False
 
     df_d = _parse_iso_date(params.get("dep_from"), today + timedelta(days=14))
     dt_d = max(df_d, _parse_iso_date(params.get("dep_to"), today + timedelta(days=20)))
@@ -917,6 +1034,13 @@ def _apply_saved_profile_to_session(tab_target: str, params: dict) -> None:
     nmax_val = max(nmin_val, int(params.get("nmax", 10)))
     dir_val = bool(params.get("direct_only", False))
 
+    # Clear all prior displayed results BEFORE loading new profile so stale airports can never leak across queries
+    st.session_state["kiwi_results"] = None
+    st.session_state["exact_results"] = None
+    st.session_state["combined_results"] = None
+    st.session_state["dry_run_result"] = None
+    st.session_state["search_results"] = None
+
     # Sync all shared criteria to ALL 3 tabs so switching tabs preserves identical filters
     for p in _TAB_PREFIXES:
         st.session_state[f"{p}_orig_groups"] = list(orig_groups)
@@ -924,31 +1048,43 @@ def _apply_saved_profile_to_session(tab_target: str, params: dict) -> None:
         st.session_state[f"{p}_orig_airports_ms"] = list(orig_apts)
         st.session_state[f"_saved_{p}_orig_groups"] = list(orig_groups)
         st.session_state[f"_saved_{p}_orig_airports"] = list(orig_apts)
+        st.session_state[f"_removed_{p}_orig_airports"] = []
         st.session_state[f"{p}_dsrc"] = dest_src_label
         if dest_src == "region":
-            d_groups = [g for g in params.get("dest_groups", []) if g in DESTINATION_REGIONS]
+            d_groups = [g for g in raw_dest_groups if g in DESTINATION_REGIONS]
+            preset_c = set(normalize_iata_list([
+                c for g in raw_dest_groups
+                for c in (DESTINATION_REGIONS.get(g) or _LEGACY_DESTINATION_REGIONS.get(g, []))
+            ]))
+            rem_c = sorted((preset_c | explicit_excl) - dest_set)
             st.session_state[f"{p}_dreg_groups"] = list(d_groups)
             st.session_state[f"{p}_dreg_prev_groups"] = list(d_groups)
             st.session_state[f"{p}_dreg_airports_ms"] = list(dest_apts)
             st.session_state[f"_saved_{p}_dreg_groups"] = list(d_groups)
             st.session_state[f"_saved_{p}_dreg_airports"] = list(dest_apts)
+            st.session_state[f"_removed_{p}_dreg_airports"] = rem_c
             st.session_state[f"{p}_dmet_groups"] = []
             st.session_state[f"{p}_dmet_prev_groups"] = []
             st.session_state[f"{p}_dmet_airports_ms"] = []
             st.session_state[f"_saved_{p}_dmet_groups"] = []
             st.session_state[f"_saved_{p}_dmet_airports"] = []
+            st.session_state[f"_removed_{p}_dmet_airports"] = []
         else:
-            d_groups = [g for g in params.get("dest_groups", []) if g in METRO_GROUPS]
+            d_groups = [g for g in raw_dest_groups if g in METRO_GROUPS]
+            preset_c = set(normalize_iata_list([c for g in raw_dest_groups for c in METRO_GROUPS.get(g, [])]))
+            rem_c = sorted((preset_c | explicit_excl) - dest_set)
             st.session_state[f"{p}_dmet_groups"] = list(d_groups)
             st.session_state[f"{p}_dmet_prev_groups"] = list(d_groups)
             st.session_state[f"{p}_dmet_airports_ms"] = list(dest_apts)
             st.session_state[f"_saved_{p}_dmet_groups"] = list(d_groups)
             st.session_state[f"_saved_{p}_dmet_airports"] = list(dest_apts)
+            st.session_state[f"_removed_{p}_dmet_airports"] = rem_c
             st.session_state[f"{p}_dreg_groups"] = []
             st.session_state[f"{p}_dreg_prev_groups"] = []
             st.session_state[f"{p}_dreg_airports_ms"] = []
             st.session_state[f"_saved_{p}_dreg_groups"] = []
             st.session_state[f"_saved_{p}_dreg_airports"] = []
+            st.session_state[f"_removed_{p}_dreg_airports"] = []
 
         st.session_state[f"{p}_df"] = df_d
         st.session_state[f"{p}_dt"] = dt_d
@@ -962,7 +1098,6 @@ def _apply_saved_profile_to_session(tab_target: str, params: dict) -> None:
         st.session_state[f"{p}_nmax"] = nmax_val
         st.session_state[f"{p}_dir"] = dir_val
 
-    # Apply tab-specific options with clean defaults so stale state never leaks across profiles
     mp_val = max(0, int(params.get("max_price", 200)))
     st.session_state["kb_maxp"] = mp_val
     st.session_state["cb_maxp"] = mp_val
@@ -971,7 +1106,6 @@ def _apply_saved_profile_to_session(tab_target: str, params: dict) -> None:
     st.session_state["ec_flex"] = flex_val
     st.session_state["cb_flex"] = flex_val
 
-    me_val = bool(params.get("metro_expand", True))
     st.session_state["ec_metro_expand"] = me_val
     st.session_state["cb_metro_expand"] = me_val
 
@@ -980,7 +1114,6 @@ def _apply_saved_profile_to_session(tab_target: str, params: dict) -> None:
 
     _clear_local_filter_state()
 
-    # Immediately trigger 0-API SQLite load across ALL 3 tabs
     st.session_state["kb_trigger_sql_load"] = True
     st.session_state["ec_trigger_sql_load"] = True
     st.session_state["cb_trigger_sql_load"] = True
@@ -998,13 +1131,17 @@ def _build_profile_from_session(tab_target: str) -> dict:
     dsrc_raw = st.session_state.get(f"{prefix}_dsrc", t("region"))
     dest_src = "region" if dsrc_raw in (t("region"), "Region") else "metro"
     dest_prefix = f"{prefix}_dreg" if dest_src == "region" else f"{prefix}_dmet"
+    dest_groups_dict = DESTINATION_REGIONS if dest_src == "region" else METRO_GROUPS
+    sel_dests = normalize_iata_list(st.session_state.get(f"{dest_prefix}_airports_ms", []))
+    _act_d, excl_dests = _resolve_active_dests(sel_dests, False, dest_prefix, dest_groups_dict)
 
     base_profile = {
         "origin_groups": list(st.session_state.get(f"{prefix}_orig_groups", [])),
         "origins": normalize_iata_list(st.session_state.get(f"{prefix}_orig_airports_ms", [])),
         "dest_source": dest_src,
         "dest_groups": list(st.session_state.get(f"{dest_prefix}_groups", [])),
-        "dests": normalize_iata_list(st.session_state.get(f"{dest_prefix}_airports_ms", [])),
+        "dests": sel_dests,
+        "excluded_dests": excl_dests,
         "dep_from": str(st.session_state.get(f"{prefix}_df", default_df)),
         "dep_to": str(st.session_state.get(f"{prefix}_dt", default_dt)),
         "ret_from": str(st.session_state.get(f"{prefix}_rf", default_rf)),
@@ -1019,33 +1156,224 @@ def _build_profile_from_session(tab_target: str) -> dict:
         base_profile["max_price"] = int(st.session_state.get("kb_maxp", 200))
     elif tab_target == "exact":
         mode_raw = st.session_state.get("ec_mode", t("mode_oneway"))
+        me_ec = bool(st.session_state.get("ec_metro_expand", False))
         base_profile["allow_diff_return"] = bool(st.session_state.get("ec_flex", False))
-        base_profile["metro_expand"] = bool(st.session_state.get("ec_metro_expand", True))
+        base_profile["metro_expand"] = me_ec
+        base_profile["metro_expand_explicit"] = me_ec
         base_profile["search_mode"] = (
             "oneway" if ("One-Way" in str(mode_raw) or mode_raw == t("mode_oneway")) else "rt"
         )
     else:
+        me_cb = bool(st.session_state.get("cb_metro_expand", False))
         base_profile["max_price"] = int(st.session_state.get("cb_maxp", 200))
         base_profile["allow_diff_return"] = bool(st.session_state.get("cb_flex", False))
-        base_profile["metro_expand"] = bool(st.session_state.get("cb_metro_expand", True))
+        base_profile["metro_expand"] = me_cb
+        base_profile["metro_expand_explicit"] = me_cb
     return base_profile
 
 
+def _cb_load_saved_search(sel_key: str) -> None:
+    """Callback: load selected Favorite or History profile BEFORE widgets mount on rerun."""
+    sid = st.session_state.get(sel_key)
+    if sid is None:
+        return
+    conn = db.get_connection()
+    try:
+        all_rows = db.get_saved_searches(conn)
+    finally:
+        conn.close()
+    target_item = next((r for r in all_rows if r["id"] == sid), None)
+    if target_item is None:
+        return
+    _apply_saved_profile_to_session(
+        target_item.get("tab_target", "exact"),
+        target_item.get("params", {}),
+    )
+    is_en = st.session_state.get("lang", "EN") == "EN"
+    st.session_state["sidebar_fav_msg"] = (
+        "Loaded form & SQLite results (0 API) across all 3 tabs (Kiwi, Exact, Combined)."
+        if is_en
+        else "Wczytano formularz i wyniki z SQLite (0 API) we wszystkich 3 zakładkach (Kiwi, Exact, Połączone)."
+    )
+
+
+def _cb_delete_favorite(sel_key: str) -> None:
+    """Callback: delete a single ★ Favorite entry without unmounting main-area widgets."""
+    sid = st.session_state.get(sel_key)
+    if sid is None:
+        return
+    conn = db.get_connection()
+    try:
+        removed = db.delete_favorite_search(conn, int(sid))
+    finally:
+        conn.close()
+    if removed:
+        is_en = st.session_state.get("lang", "EN") == "EN"
+        st.session_state["sidebar_fav_msg"] = (
+            "★ Favorite removed." if is_en else "Usunięto wpis z ★ Ulubionych."
+        )
+
+
+def _cb_save_favorite_from_sidebar(selected_filter: str, name_key: str) -> None:
+    """Callback: save current form criteria into ★ Favorites."""
+    save_target = "combined" if selected_filter == "all" else selected_filter
+    current_params = _build_profile_from_session(save_target)
+    if not current_params.get("origins") or not current_params.get("dests"):
+        st.session_state["sidebar_fav_err"] = t("select_airports_err")
+        return
+    custom_name = str(st.session_state.get(name_key) or "")
+    conn = db.get_connection()
+    try:
+        db.save_search_profile(
+            conn,
+            tab_target=save_target,
+            params=current_params,
+            name=custom_name,
+            is_favorite=True,
+        )
+    finally:
+        conn.close()
+    st.session_state[name_key] = ""
+    is_en = st.session_state.get("lang", "EN") == "EN"
+    st.session_state["sidebar_fav_msg"] = (
+        "★ Saved current criteria to Favorites."
+        if is_en
+        else "★ Zapisano obecne kryteria w Ulubionych."
+    )
+
+
+def _cb_promote_history_item(sel_key: str, prom_name_key: str) -> None:
+    """Callback: promote a Search History entry to ★ Favorites."""
+    sid = st.session_state.get(sel_key)
+    if sid is None:
+        return
+    custom_name = str(st.session_state.get(prom_name_key) or "")
+    conn = db.get_connection()
+    try:
+        ok = db.promote_history_to_favorite(conn, int(sid), custom_name=custom_name)
+    finally:
+        conn.close()
+    st.session_state[prom_name_key] = ""
+    if ok:
+        is_en = st.session_state.get("lang", "EN") == "EN"
+        st.session_state["sidebar_fav_msg"] = (
+            "★ Promoted history query to Favorites."
+            if is_en
+            else "★ Przeniesiono zapytanie z historii do Ulubionych."
+        )
+
+
+def _cb_delete_history_item(sel_key: str) -> None:
+    """Callback: delete a single Search History entry."""
+    sid = st.session_state.get(sel_key)
+    if sid is None:
+        return
+    conn = db.get_connection()
+    try:
+        removed = db.delete_history_search(conn, int(sid))
+    finally:
+        conn.close()
+    if removed:
+        is_en = st.session_state.get("lang", "EN") == "EN"
+        st.session_state["sidebar_fav_msg"] = (
+            "History entry deleted." if is_en else "Usunięto wpis z historii wyszukiwań."
+        )
+
+
+def _cb_clear_search_history(selected_filter: str) -> None:
+    """Callback: wipe non-favorite Search History while keeping all ★ Favorites intact."""
+    scope_tab = None if selected_filter == "all" else selected_filter
+    conn = db.get_connection()
+    try:
+        cleared_n = db.clear_search_history(conn, tab_target=scope_tab)
+    finally:
+        conn.close()
+    is_en = st.session_state.get("lang", "EN") == "EN"
+    st.session_state["sidebar_fav_msg"] = (
+        f"Cleared {cleared_n} history item(s). ★ Favorites preserved."
+        if is_en
+        else f"Wyczyszczono {cleared_n} wpis(ów) historii. ★ Ulubione zachowane."
+    )
+
+
+def _render_saved_query_details_table(sel_item: dict, is_en: bool, _fmt_wd_list) -> None:
+    """Render concise 2-column details table for the selected Favorite or History query."""
+    sel_tab_target = sel_item.get("tab_target", "exact")
+    sp = sel_item.get("params", {})
+    age_str = _format_age(sel_item.get("last_used_at"))
+    if sel_item.get("is_favorite") == 1:
+        name_type_val = f"★ FAV — {sel_item.get('name', '')}"
+    else:
+        age_part = f" ({age_str})" if age_str else ""
+        name_type_val = f"HIST{age_part} — {sel_item.get('name', '')}"
+
+    orig_grps_s = ", ".join(sp.get("origin_groups", []))
+    orig_apts_s = ", ".join(sp.get("origins", []))
+    from_full = f"{orig_apts_s} ({orig_grps_s})" if orig_grps_s else (orig_apts_s or "-")
+
+    dest_grps_s = ", ".join(sp.get("dest_groups", []))
+    dest_apts_s = ", ".join(sp.get("dests", []))
+    to_full = f"{dest_grps_s}: {dest_apts_s}" if dest_grps_s and dest_apts_s else (dest_apts_s or dest_grps_s or "-")
+
+    dep_full = f"{sp.get('dep_from', '')} .. {sp.get('dep_to', '')} | {_fmt_wd_list(sp.get('out_weekdays', []))}"
+    ret_full = f"{sp.get('ret_from', '')} .. {sp.get('ret_to', '')} | {_fmt_wd_list(sp.get('ret_weekdays', []))}"
+    nights_full = f"{sp.get('nmin', '')} .. {sp.get('nmax', '')}"
+
+    yes_lbl = "Yes" if is_en else "Tak"
+    no_lbl = "No" if is_en else "Nie"
+    dir_lbl = yes_lbl if sp.get("direct_only") else no_lbl
+    eff_metro = bool(sp.get("metro_expand", False)) and bool(sp.get("metro_expand_explicit", False))
+    if sel_tab_target == "kiwi":
+        opts_full = (
+            f"Kiwi Flexible | Direct only: {dir_lbl} | Max price: {sp.get('max_price', 200)} EUR"
+        )
+    elif sel_tab_target == "combined":
+        metro_lbl = yes_lbl if eff_metro else no_lbl
+        diff_lbl = yes_lbl if sp.get("allow_diff_return", False) else no_lbl
+        opts_full = (
+            f"Combined | Direct only: {dir_lbl} | Max price: {sp.get('max_price', 200)} EUR | Metro: {metro_lbl} | Diff return: {diff_lbl}"
+        )
+    else:
+        mode_lbl = "One-Way + Matcher" if sp.get("search_mode", "oneway") == "oneway" else "Round-Trip"
+        metro_lbl = yes_lbl if eff_metro else no_lbl
+        diff_lbl = yes_lbl if sp.get("allow_diff_return", False) else no_lbl
+        opts_full = (
+            f"{mode_lbl} | Direct only: {dir_lbl} | Metro siblings: {metro_lbl} | Diff return: {diff_lbl}"
+        )
+
+    col_param = "Parameter" if is_en else "Parametr"
+    col_val = "Value" if is_en else "Wartość"
+    details_df = pd.DataFrame([
+        {col_param: "Name / Type" if is_en else "Nazwa / Typ", col_val: name_type_val},
+        {col_param: "From (Origins)" if is_en else "Skąd (Wylot)", col_val: from_full},
+        {col_param: "To (Destinations)" if is_en else "Dokąd (Cel)", col_val: to_full},
+        {col_param: "Departure Range" if is_en else "Zakres wylotu", col_val: dep_full},
+        {col_param: "Return Range" if is_en else "Zakres powrotu", col_val: ret_full},
+        {col_param: "Stay (Nights)" if is_en else "Pobyt (Noce)", col_val: nights_full},
+        {col_param: "Mode & Options" if is_en else "Tryb i Opcje", col_val: opts_full},
+    ])
+    st.caption("Selected Query Details" if is_en else "Szczegóły wybranego zapytania")
+    st.dataframe(details_df, width="stretch", hide_index=True)
+
+
 def _render_saved_searches_sidebar_panel() -> None:
-    """Render unified ★ Favorites & Search History panel inside st.sidebar BEFORE tabs."""
+    """Render separated ★ Favorites and Search History sections inside st.sidebar BEFORE tabs."""
     is_en = st.session_state.get("lang", "EN") == "EN"
     flash_msg = st.session_state.pop("sidebar_fav_msg", None)
     if flash_msg:
         st.success(flash_msg)
+    flash_err = st.session_state.pop("sidebar_fav_err", None)
+    if flash_err:
+        st.error(flash_err)
 
     conn = db.get_connection()
     try:
-        all_saved = db.get_saved_searches(conn)
+        all_favs = db.get_favorite_searches(conn)
+        all_hist = db.get_search_history(conn)
     finally:
         conn.close()
 
-    total_count = len(all_saved)
-    panel_label = f"{t('fav_panel_title')} ({total_count})"
+    panel_label = f"{t('fav_panel_title')} (★ {len(all_favs)} | {len(all_hist)})"
     with st.expander(panel_label, expanded=False):
         filter_options = ["all", "kiwi", "exact", "combined"]
         if "sidebar_saved_tab_filter" in st.session_state and st.session_state["sidebar_saved_tab_filter"] not in filter_options:
@@ -1063,224 +1391,247 @@ def _render_saved_searches_sidebar_panel() -> None:
         )
 
         if selected_filter == "all":
-            saved_items = all_saved
+            fav_items = all_favs
+            hist_items = all_hist
         else:
-            saved_items = [it for it in all_saved if it.get("tab_target") == selected_filter]
+            fav_items = [it for it in all_favs if it.get("tab_target") == selected_filter]
+            hist_items = [it for it in all_hist if it.get("tab_target") == selected_filter]
 
-        if saved_items:
-            item_map = {item["id"]: item for item in saved_items}
-            item_ids = list(item_map.keys())
+        def _fmt_wd_list(wds: list[str]) -> str:
+            if not wds:
+                return "-"
+            if is_en:
+                return ",".join(WEEKDAY_PL_TO_EN.get(w, w) for w in wds)
+            return ",".join(wds)
 
-            def _fmt_wd_list(wds: list[str]) -> str:
-                if not wds:
-                    return "-"
-                if is_en:
-                    return ",".join(WEEKDAY_PL_TO_EN.get(w, w) for w in wds)
-                return ",".join(wds)
+        sb_tab_fav, sb_tab_hist = st.tabs([
+            f"{t('fav_tab_label')} ({len(fav_items)})",
+            f"{t('hist_tab_label')} ({len(hist_items)})",
+        ])
 
-            # 1. Scrollable summary table of all saved/historical queries
-            summary_rows = []
-            for it in saved_items:
-                p = it.get("params", {})
-                dest_codes = ",".join(p.get("dests", []))
-                dest_grps = ",".join(p.get("dest_groups", []))
-                to_col = f"{dest_codes} ({dest_grps})" if dest_grps and dest_codes else (dest_codes or dest_grps)
-                tab_short = {"kiwi": "Kiwi", "exact": "Exact", "combined": "Comb"}.get(it.get("tab_target", ""), it.get("tab_target", ""))
-                summary_rows.append({
-                    "ID": it["id"],
-                    "Type": "★ FAV" if it.get("is_favorite") == 1 else "HIST",
-                    "Tab": tab_short,
-                    "From": ",".join(p.get("origins", [])),
-                    "To": to_col,
-                    "Dep": f"{p.get('dep_from', '')} -> {p.get('dep_to', '')}",
-                    "Ret": f"{p.get('ret_from', '')} -> {p.get('ret_to', '')}",
-                    "Nights": f"{p.get('nmin', '')}-{p.get('nmax', '')}n",
-                    "Days": f"Out:{_fmt_wd_list(p.get('out_weekdays', []))} | Ret:{_fmt_wd_list(p.get('ret_weekdays', []))}",
-                    "Name": it.get("name", ""),
-                    "Age": _format_age(it.get("last_used_at")),
-                })
+        # -----------------------------------------------------------------
+        # SUB-TAB 1: ★ FAVORITES (is_favorite = 1)
+        # -----------------------------------------------------------------
+        with sb_tab_fav:
+            if fav_items:
+                fav_map = {item["id"]: item for item in fav_items}
+                fav_ids = list(fav_map.keys())
+                fav_rows = []
+                for it in fav_items:
+                    p = it.get("params", {})
+                    dest_codes = ",".join(p.get("dests", []))
+                    dest_grps = ",".join(p.get("dest_groups", []))
+                    to_col = f"{dest_codes} ({dest_grps})" if dest_grps and dest_codes else (dest_codes or dest_grps)
+                    tab_short = {"kiwi": "Kiwi", "exact": "Exact", "combined": "Comb"}.get(it.get("tab_target", ""), it.get("tab_target", ""))
+                    fav_rows.append({
+                        "ID": it["id"],
+                        "Name": it.get("name", ""),
+                        "Tab": tab_short,
+                        "From": ",".join(p.get("origins", [])),
+                        "To": to_col,
+                        "Dep": f"{p.get('dep_from', '')} -> {p.get('dep_to', '')}",
+                        "Nights": f"{p.get('nmin', '')}-{p.get('nmax', '')}n",
+                        "Age": _format_age(it.get("last_used_at")),
+                    })
 
-            df_saved = pd.DataFrame(summary_rows)
-            tbl_height = min(240, 42 + 35 * len(saved_items))
-            df_event = None
-            try:
-                df_event = st.dataframe(
-                    df_saved,
-                    width="stretch",
-                    hide_index=True,
-                    height=tbl_height,
-                    on_select="rerun",
-                    selection_mode="single-row",
-                    key=f"sb_saved_df_{selected_filter}",
-                )
-            except TypeError:
-                st.dataframe(
-                    df_saved,
-                    width="stretch",
-                    hide_index=True,
-                    height=tbl_height,
-                )
-
-            sel_key = f"sb_saved_sel_{selected_filter}"
-            last_df_sel_key = f"sb_saved_df_last_sel_{selected_filter}"
-            clicked_rows: list[int] = []
-            if df_event is not None:
+                df_favs = pd.DataFrame(fav_rows)
+                fav_tbl_h = min(220, 42 + 35 * len(fav_items))
+                fav_df_event = None
                 try:
-                    clicked_rows = list(df_event.selection.rows)
-                except Exception:
-                    clicked_rows = []
-            if clicked_rows != st.session_state.get(last_df_sel_key):
-                st.session_state[last_df_sel_key] = list(clicked_rows)
-                if clicked_rows:
-                    row_idx = clicked_rows[0]
-                    if 0 <= row_idx < len(item_ids):
-                        st.session_state[sel_key] = item_ids[row_idx]
-
-            if sel_key in st.session_state and st.session_state[sel_key] not in item_ids:
-                st.session_state[sel_key] = item_ids[0]
-
-            def _fmt_saved_option(sid: int) -> str:
-                it = item_map[sid]
-                p = it.get("params", {})
-                tag = "★ FAV" if it.get("is_favorite") == 1 else "HIST"
-                orig_s = ",".join(p.get("origins", [])[:2]) or "?"
-                dest_s = ",".join((p.get("dest_groups") or p.get("dests", []))[:2]) or "?"
-                dep_s = f"{p.get('dep_from', '')}..{p.get('dep_to', '')}"
-                n_s = f"{p.get('nmin', '')}-{p.get('nmax', '')}n"
-                return f"#{sid} {tag} | {orig_s} -> {dest_s} | {dep_s} | {n_s}"
-
-            selected_id = st.selectbox(
-                t("fav_select_label"),
-                options=item_ids,
-                format_func=_fmt_saved_option,
-                key=sel_key,
-            )
-
-            # 2. Full Selected Query Details table (untruncated 2-column view)
-            sel_item = item_map[selected_id]
-            sel_tab_target = sel_item.get("tab_target", "exact")
-            sp = sel_item.get("params", {})
-            age_str = _format_age(sel_item.get("last_used_at"))
-            if sel_item.get("is_favorite") == 1:
-                name_type_val = f"★ FAV — {sel_item.get('name', '')}"
-            else:
-                age_part = f" ({age_str})" if age_str else ""
-                name_type_val = f"HIST{age_part} — {sel_item.get('name', '')}"
-
-            orig_grps_s = ", ".join(sp.get("origin_groups", []))
-            orig_apts_s = ", ".join(sp.get("origins", []))
-            from_full = f"{orig_apts_s} ({orig_grps_s})" if orig_grps_s else (orig_apts_s or "-")
-
-            dest_grps_s = ", ".join(sp.get("dest_groups", []))
-            dest_apts_s = ", ".join(sp.get("dests", []))
-            to_full = f"{dest_grps_s}: {dest_apts_s}" if dest_grps_s and dest_apts_s else (dest_apts_s or dest_grps_s or "-")
-
-            dep_full = f"{sp.get('dep_from', '')} .. {sp.get('dep_to', '')} | {_fmt_wd_list(sp.get('out_weekdays', []))}"
-            ret_full = f"{sp.get('ret_from', '')} .. {sp.get('ret_to', '')} | {_fmt_wd_list(sp.get('ret_weekdays', []))}"
-            nights_full = f"{sp.get('nmin', '')} .. {sp.get('nmax', '')}"
-
-            yes_lbl = "Yes" if is_en else "Tak"
-            no_lbl = "No" if is_en else "Nie"
-            dir_lbl = yes_lbl if sp.get("direct_only") else no_lbl
-            if sel_tab_target == "kiwi":
-                opts_full = (
-                    f"Kiwi Flexible | Direct only: {dir_lbl} | Max price: {sp.get('max_price', 200)} EUR"
-                )
-            elif sel_tab_target == "combined":
-                metro_lbl = yes_lbl if sp.get("metro_expand", True) else no_lbl
-                diff_lbl = yes_lbl if sp.get("allow_diff_return", False) else no_lbl
-                opts_full = (
-                    f"Combined | Direct only: {dir_lbl} | Max price: {sp.get('max_price', 200)} EUR | Metro: {metro_lbl} | Diff return: {diff_lbl}"
-                )
-            else:
-                mode_lbl = "One-Way + Matcher" if sp.get("search_mode", "oneway") == "oneway" else "Round-Trip"
-                metro_lbl = yes_lbl if sp.get("metro_expand", True) else no_lbl
-                diff_lbl = yes_lbl if sp.get("allow_diff_return", False) else no_lbl
-                opts_full = (
-                    f"{mode_lbl} | Direct only: {dir_lbl} | Metro siblings: {metro_lbl} | Diff return: {diff_lbl}"
-                )
-
-            col_param = "Parameter" if is_en else "Parametr"
-            col_val = "Value" if is_en else "Wartość"
-            details_df = pd.DataFrame([
-                {col_param: "Name / Type" if is_en else "Nazwa / Typ", col_val: name_type_val},
-                {col_param: "From (Origins)" if is_en else "Skąd (Wylot)", col_val: from_full},
-                {col_param: "To (Destinations)" if is_en else "Dokąd (Cel)", col_val: to_full},
-                {col_param: "Departure Range" if is_en else "Zakres wylotu", col_val: dep_full},
-                {col_param: "Return Range" if is_en else "Zakres powrotu", col_val: ret_full},
-                {col_param: "Stay (Nights)" if is_en else "Pobyt (Noce)", col_val: nights_full},
-                {col_param: "Mode & Options" if is_en else "Tryb i Opcje", col_val: opts_full},
-            ])
-            st.caption("Selected Query Details" if is_en else "Szczegóły wybranego zapytania")
-            st.dataframe(details_df, width="stretch", hide_index=True)
-
-            load_clicked = st.button(
-                t("fav_load_btn"),
-                key=f"sb_saved_load_{selected_filter}",
-                width="stretch",
-                type="primary",
-            )
-            del_clicked = st.button(
-                t("fav_delete_btn"),
-                key=f"sb_saved_del_{selected_filter}",
-                width="stretch",
-            )
-
-            if load_clicked and selected_id in item_map:
-                _apply_saved_profile_to_session(
-                    sel_tab_target, item_map[selected_id].get("params", {})
-                )
-                st.success(
-                    "Loaded form & SQLite results (0 API) across all 3 tabs (Kiwi, Exact, Combined)."
-                    if is_en
-                    else "Wczytano formularz i wyniki z SQLite (0 API) we wszystkich 3 zakładkach (Kiwi, Exact, Połączone)."
-                )
-
-            if del_clicked and selected_id in item_map:
-                conn_del = db.get_connection()
-                try:
-                    db.delete_saved_search(conn_del, selected_id)
-                finally:
-                    conn_del.close()
-                st.session_state["sidebar_fav_msg"] = (
-                    "Saved search removed."
-                    if is_en
-                    else "Usunięto zapisane wyszukiwanie."
-                )
-                st.rerun()
-        else:
-            st.caption(t("fav_empty"))
-
-        st.divider()
-        save_target = "combined" if selected_filter == "all" else selected_filter
-        custom_name = st.text_input(
-            t("fav_name_label"),
-            placeholder=t("fav_name_label"),
-            key=f"sb_fav_name_{selected_filter}",
-            label_visibility="collapsed",
-        )
-        if st.button(t("fav_save_btn"), key=f"sb_fav_save_{selected_filter}", width="stretch"):
-            current_params = _build_profile_from_session(save_target)
-            if not current_params.get("origins") or not current_params.get("dests"):
-                st.error(t("select_airports_err"))
-            else:
-                conn_fav = db.get_connection()
-                try:
-                    db.save_search_profile(
-                        conn_fav,
-                        tab_target=save_target,
-                        params=current_params,
-                        name=custom_name,
-                        is_favorite=True,
+                    fav_df_event = st.dataframe(
+                        df_favs,
+                        width="stretch",
+                        hide_index=True,
+                        height=fav_tbl_h,
+                        on_select="rerun",
+                        selection_mode="single-row",
+                        key=f"sb_fav_df_{selected_filter}",
                     )
-                finally:
-                    conn_fav.close()
-                st.session_state["sidebar_fav_msg"] = (
-                    "★ Saved current criteria to Favorites."
-                    if is_en
-                    else "★ Zapisano obecne kryteria w Ulubionych."
+                except TypeError:
+                    st.dataframe(df_favs, width="stretch", hide_index=True, height=fav_tbl_h)
+
+                fav_sel_key = f"sb_fav_sel_{selected_filter}"
+                fav_last_sel_key = f"sb_fav_df_last_sel_{selected_filter}"
+                fav_clicked: list[int] = []
+                if fav_df_event is not None:
+                    try:
+                        fav_clicked = list(fav_df_event.selection.rows)
+                    except Exception:
+                        fav_clicked = []
+                if fav_clicked != st.session_state.get(fav_last_sel_key):
+                    st.session_state[fav_last_sel_key] = list(fav_clicked)
+                    if fav_clicked and 0 <= fav_clicked[0] < len(fav_ids):
+                        st.session_state[fav_sel_key] = fav_ids[fav_clicked[0]]
+
+                if fav_sel_key not in st.session_state or st.session_state[fav_sel_key] not in fav_ids:
+                    st.session_state[fav_sel_key] = fav_ids[0]
+
+                def _fmt_fav_option(sid: int) -> str:
+                    it = fav_map[sid]
+                    p = it.get("params", {})
+                    orig_s = ",".join(p.get("origins", [])[:2]) or "?"
+                    dest_s = ",".join(p.get("dests", [])[:3]) or "?"
+                    return f"#{sid} ★ {it.get('name', '')} | {orig_s} -> {dest_s}"
+
+                selected_fav_id = st.selectbox(
+                    t("fav_select_label"),
+                    options=fav_ids,
+                    format_func=_fmt_fav_option,
+                    key=fav_sel_key,
                 )
-                st.rerun()
+
+                _render_saved_query_details_table(fav_map[selected_fav_id], is_en, _fmt_wd_list)
+
+                st.button(
+                    t("fav_load_btn"),
+                    key=f"sb_fav_load_{selected_filter}",
+                    width="stretch",
+                    type="primary",
+                    on_click=_cb_load_saved_search,
+                    args=(fav_sel_key,),
+                )
+                st.button(
+                    t("fav_delete_btn"),
+                    key=f"sb_fav_del_{selected_filter}",
+                    width="stretch",
+                    on_click=_cb_delete_favorite,
+                    args=(fav_sel_key,),
+                )
+            else:
+                st.caption(t("fav_empty"))
+
+            st.divider()
+            fav_name_key = f"sb_fav_name_{selected_filter}"
+            st.text_input(
+                t("fav_name_label"),
+                placeholder=t("fav_name_label"),
+                key=fav_name_key,
+                label_visibility="collapsed",
+            )
+            st.button(
+                t("fav_save_btn"),
+                key=f"sb_fav_save_{selected_filter}",
+                width="stretch",
+                on_click=_cb_save_favorite_from_sidebar,
+                args=(selected_filter, fav_name_key),
+            )
+
+        # -----------------------------------------------------------------
+        # SUB-TAB 2: SEARCH HISTORY (is_favorite = 0)
+        # -----------------------------------------------------------------
+        with sb_tab_hist:
+            if hist_items:
+                hist_map = {item["id"]: item for item in hist_items}
+                hist_ids = list(hist_map.keys())
+                hist_rows = []
+                for it in hist_items:
+                    p = it.get("params", {})
+                    dest_codes = ",".join(p.get("dests", []))
+                    dest_grps = ",".join(p.get("dest_groups", []))
+                    to_col = f"{dest_codes} ({dest_grps})" if dest_grps and dest_codes else (dest_codes or dest_grps)
+                    tab_short = {"kiwi": "Kiwi", "exact": "Exact", "combined": "Comb"}.get(it.get("tab_target", ""), it.get("tab_target", ""))
+                    hist_rows.append({
+                        "ID": it["id"],
+                        "Tab": tab_short,
+                        "From": ",".join(p.get("origins", [])),
+                        "To": to_col,
+                        "Dep": f"{p.get('dep_from', '')} -> {p.get('dep_to', '')}",
+                        "Ret": f"{p.get('ret_from', '')} -> {p.get('ret_to', '')}",
+                        "Nights": f"{p.get('nmin', '')}-{p.get('nmax', '')}n",
+                        "Days": f"Out:{_fmt_wd_list(p.get('out_weekdays', []))} | Ret:{_fmt_wd_list(p.get('ret_weekdays', []))}",
+                        "Age": _format_age(it.get("last_used_at")),
+                    })
+
+                df_hist = pd.DataFrame(hist_rows)
+                hist_tbl_h = min(240, 42 + 35 * len(hist_items))
+                hist_df_event = None
+                try:
+                    hist_df_event = st.dataframe(
+                        df_hist,
+                        width="stretch",
+                        hide_index=True,
+                        height=hist_tbl_h,
+                        on_select="rerun",
+                        selection_mode="single-row",
+                        key=f"sb_hist_df_{selected_filter}",
+                    )
+                except TypeError:
+                    st.dataframe(df_hist, width="stretch", hide_index=True, height=hist_tbl_h)
+
+                hist_sel_key = f"sb_hist_sel_{selected_filter}"
+                hist_last_sel_key = f"sb_hist_df_last_sel_{selected_filter}"
+                hist_clicked: list[int] = []
+                if hist_df_event is not None:
+                    try:
+                        hist_clicked = list(hist_df_event.selection.rows)
+                    except Exception:
+                        hist_clicked = []
+                if hist_clicked != st.session_state.get(hist_last_sel_key):
+                    st.session_state[hist_last_sel_key] = list(hist_clicked)
+                    if hist_clicked and 0 <= hist_clicked[0] < len(hist_ids):
+                        st.session_state[hist_sel_key] = hist_ids[hist_clicked[0]]
+
+                if hist_sel_key not in st.session_state or st.session_state[hist_sel_key] not in hist_ids:
+                    st.session_state[hist_sel_key] = hist_ids[0]
+
+                def _fmt_hist_option(sid: int) -> str:
+                    it = hist_map[sid]
+                    p = it.get("params", {})
+                    orig_s = ",".join(p.get("origins", [])[:2]) or "?"
+                    dest_s = ",".join(p.get("dests", [])[:4]) or "?"
+                    dep_s = f"{p.get('dep_from', '')}..{p.get('dep_to', '')}"
+                    n_s = f"{p.get('nmin', '')}-{p.get('nmax', '')}n"
+                    return f"#{sid} | {orig_s} -> {dest_s} | {dep_s} | {n_s}"
+
+                selected_hist_id = st.selectbox(
+                    t("hist_select_label"),
+                    options=hist_ids,
+                    format_func=_fmt_hist_option,
+                    key=hist_sel_key,
+                )
+
+                _render_saved_query_details_table(hist_map[selected_hist_id], is_en, _fmt_wd_list)
+
+                st.button(
+                    t("fav_load_btn"),
+                    key=f"sb_hist_load_{selected_filter}",
+                    width="stretch",
+                    type="primary",
+                    on_click=_cb_load_saved_search,
+                    args=(hist_sel_key,),
+                )
+
+                prom_name_key = f"sb_hist_prom_name_{selected_filter}"
+                st.text_input(
+                    t("hist_promote_name_ph"),
+                    placeholder=t("hist_promote_name_ph"),
+                    key=prom_name_key,
+                    label_visibility="collapsed",
+                )
+                st.button(
+                    t("hist_promote_btn"),
+                    key=f"sb_hist_promote_{selected_filter}",
+                    width="stretch",
+                    on_click=_cb_promote_history_item,
+                    args=(hist_sel_key, prom_name_key),
+                )
+                st.button(
+                    t("hist_delete_btn"),
+                    key=f"sb_hist_del_{selected_filter}",
+                    width="stretch",
+                    on_click=_cb_delete_history_item,
+                    args=(hist_sel_key,),
+                )
+                st.divider()
+                st.button(
+                    t("hist_clear_btn"),
+                    key=f"sb_hist_clear_{selected_filter}",
+                    width="stretch",
+                    on_click=_cb_clear_search_history,
+                    args=(selected_filter,),
+                )
+            else:
+                st.caption(t("hist_empty"))
 
 
 # ---------------------------------------------------------------------------
@@ -1289,22 +1640,43 @@ def _render_saved_searches_sidebar_panel() -> None:
 with st.sidebar:
     st.header(t("settings"))
 
-    risky_suffix = " (risky)" if st.session_state.get("lang", "EN") == "EN" else " (ryzykowne)"
+    is_en_sb = st.session_state.get("lang", "EN") == "EN"
+    risky_suffix = " (risky)" if is_en_sb else " (ryzykowne)"
+    very_risky_suffix = " (VERY RISKY)" if is_en_sb else " (BARDZO RYZYKOWNE)"
     allowed_http_opts = list(range(1, safety.HARD_MAX_CALLS_PER_SEARCH + 1))
     if st.session_state.get("sidebar_max_http_calls") not in allowed_http_opts:
-        st.session_state["sidebar_max_http_calls"] = 4
+        st.session_state["sidebar_max_http_calls"] = safety.DEFAULT_MAX_CALLS_PER_SEARCH
+
+    def _fmt_max_http_opt(v: int) -> str:
+        if v >= 20:
+            return f"{v}{very_risky_suffix}"
+        if v >= 13:
+            return f"{v}{risky_suffix}"
+        return str(v)
+
     user_max_calls = st.select_slider(
         t("max_http_calls"),
         options=allowed_http_opts,
-        format_func=lambda v: f"{v}{risky_suffix}" if v >= 5 else str(v),
-        help=f"Hard backend limit: {safety.HARD_MAX_CALLS_PER_SEARCH}",
+        format_func=_fmt_max_http_opt,
+        help=f"Hard backend limit: {safety.HARD_MAX_CALLS_PER_SEARCH} (default: {safety.DEFAULT_MAX_CALLS_PER_SEARCH})",
         key="sidebar_max_http_calls",
     )
-    if user_max_calls >= 5:
+    active_eng_tab = st.session_state.get("last_active_engine_tab", "kiwi")
+    if user_max_calls >= 15 and (active_eng_tab in ("kiwi", "combined") or user_max_calls >= 20):
+        st.warning(
+            f"**VERY RISKY (Kiwi MCP — {user_max_calls} HTTP/search):** Sending >= 15 sequential requests to "
+            f"`mcp.kiwi.com` in one batch carries a high risk of **IP rate-limiting or temporary anti-bot ban**! "
+            f"Keep slider <= 12 when using Kiwi MCP (high values up to {safety.HARD_MAX_CALLS_PER_SEARCH} are intended for paid SerpApi quota)."
+            if is_en_sb
+            else f"**BARDZO RYZYKOWNE (Kiwi MCP — {user_max_calls} HTTP/wyszukiwanie):** Wysłanie >= 15 zapytań z rzędu "
+            f"do `mcp.kiwi.com` w jednej serii wiąże się z wysokim ryzykiem **blokady IP / bana anty-botowego**! "
+            f"Dla Kiwi MCP zalecany limit <= 12 (wyższe wartości do {safety.HARD_MAX_CALLS_PER_SEARCH} służą głównie dla płatnego pakietu SerpApi)."
+        )
+    elif user_max_calls >= 8:
         st.caption(
-            "Warning: >= 5 requests per search may quickly consume SerpApi quota or hit Kiwi MCP rate limits."
-            if st.session_state.get("lang", "EN") == "EN"
-            else "Uwaga: >= 5 zapytań na wyszukiwanie może szybko zużyć pakiet SerpApi lub napotkać rate-limit Kiwi MCP."
+            "Note: >= 8 requests per search may consume SerpApi quota faster or trigger Kiwi MCP throttling."
+            if is_en_sb
+            else "Uwaga: >= 8 zapytań na wyszukiwanie szybciej zużywa pakiet SerpApi i może spowolnić Kiwi MCP."
         )
 
     cache_ttl = st.slider(
@@ -1327,12 +1699,13 @@ with st.sidebar:
         conn = db.get_connection()
         try:
             deleted_rows = db.cleanup_corrupted_flights(conn)
+            expired_rows = db.purge_expired_cache(conn, cache_ttl)
         finally:
             conn.close()
         st.success(
-            f"Removed {deleted_rows} incomplete/corrupted row(s) from SQLite."
+            f"Removed {deleted_rows} corrupted row(s) and {expired_rows} expired row(s) from SQLite."
             if st.session_state.get("lang", "EN") == "EN"
-            else f"Usunięto {deleted_rows} niepełnych/uszkodzonych rekordów z SQLite."
+            else f"Usunięto {deleted_rows} uszkodzonych oraz {expired_rows} wygasłych rekordów z SQLite."
         )
 
     st.divider()
@@ -1381,7 +1754,6 @@ def _compact_airport_selector(
     saved_groups_key = f"_saved_{key_prefix}_groups"
     saved_apts_key = f"_saved_{key_prefix}_airports"
 
-    # Restore from shadow keys if Streamlit unmounted this selector during Region <-> Metro switch
     if groups_state_key not in st.session_state:
         restored_groups = [g for g in st.session_state.get(saved_groups_key, []) if g in group_names]
         st.session_state[groups_state_key] = restored_groups
@@ -1402,7 +1774,6 @@ def _compact_airport_selector(
         args=(key_prefix, peer_prefixes, groups),
     )
 
-    # Sanitize session_state before instantiating multiselect so formatted labels like 'Krakow (KRK)' never enter options/state
     st.session_state[apts_state_key] = normalize_iata_list(st.session_state.get(apts_state_key, []))
 
     prev_groups = st.session_state[prev_groups_key]
@@ -1427,7 +1798,6 @@ def _compact_airport_selector(
     st.session_state[saved_groups_key] = list(selected_groups)
     st.session_state[saved_apts_key] = list(st.session_state[apts_state_key])
 
-    # Build full searchable list of clean 3-letter IATA codes only
     group_airports = normalize_iata_list([c for g in selected_groups for c in groups.get(g, [])])
     all_known = list(dict.fromkeys(group_airports + st.session_state[apts_state_key] + sorted(AIRPORT_CITY_NAMES.keys())))
 
@@ -1460,31 +1830,43 @@ def _compact_airport_selector(
     return clean_selected
 
 
-def _format_chunk_caption(airports: list[str]) -> str:
-    """Unified SerpApi 6-airport chunk efficiency caption for both From (ec1) and To (ec2)."""
+def _format_chunk_caption(airports: list[str], raw_selected_count: int | None = None) -> str:
+    """Unified SerpApi 6-airport chunk efficiency caption (transparently notes metro expansion if enabled)."""
     clean = normalize_iata_list(airports)
     n_chunks = len(serpapi_client.chunk_airports(clean, 6))
     rem = len(clean) % 6
     free_slots = (6 - rem) if rem != 0 else 0
+    extra_metro = (len(clean) - raw_selected_count) if (raw_selected_count is not None and len(clean) > raw_selected_count) else 0
     if st.session_state.get("lang", "EN") == "EN":
+        prefix_txt = (
+            f"{raw_selected_count} selected (+{extra_metro} metro) = {len(clean)} airports"
+            if extra_metro > 0
+            else f"{len(clean)} airports"
+        )
         slot_hint = (
             f" — you can add {free_slots} more airport(s) for 0 extra API calls!"
             if free_slots > 0
             else " — full chunk of 6 (optimal API efficiency!)"
         )
-        return f"{len(clean)} airports → {n_chunks} chunk(s) of ≤6{slot_hint}"
+        return f"{prefix_txt} → {n_chunks} chunk(s) of ≤6{slot_hint}"
+    prefix_txt = (
+        f"{raw_selected_count} wybrane (+{extra_metro} metro) = {len(clean)} lotnisk"
+        if extra_metro > 0
+        else f"{len(clean)} lotnisk"
+    )
     slot_hint = (
         f" — możesz dodać jeszcze {free_slots} lotnisk(a) za 0 dodatkowych zapytań API!"
         if free_slots > 0
         else " — pełna paczka 6/6 (optymalne zużycie API!)"
     )
-    return f"{len(clean)} lotnisk → {n_chunks} paczek po ≤6{slot_hint}"
+    return f"{prefix_txt} → {n_chunks} paczek po ≤6{slot_hint}"
 
 
-def _format_combined_airport_caption(airports: list[str], peer_airports: list[str] | None = None) -> str:
+def _format_combined_airport_caption(airports: list[str], peer_airports: list[str] | None = None, raw_selected_count: int | None = None) -> str:
     """Accurate dual-engine caption for Tab 3 (Combined): SerpApi ≤6 chunks + Kiwi origin×dest pairs."""
     clean = normalize_iata_list(airports)
     n_chunks = len(serpapi_client.chunk_airports(clean, 6))
+    extra_metro = (len(clean) - raw_selected_count) if (raw_selected_count is not None and len(clean) > raw_selected_count) else 0
     pair_info = ""
     if peer_airports:
         clean_peer = normalize_iata_list(peer_airports)
@@ -1494,12 +1876,14 @@ def _format_combined_airport_caption(airports: list[str], peer_airports: list[st
         else:
             pair_info = f" ({n_pairs} par wylot×cel)"
     if st.session_state.get("lang", "EN") == "EN":
+        cnt_lbl = f"{raw_selected_count}+{extra_metro}={len(clean)} airport(s)" if extra_metro > 0 else f"{len(clean)} airport(s)"
         return (
-            f"{len(clean)} airport(s) — SerpApi: {n_chunks} chunk(s) of ≤6 | "
+            f"{cnt_lbl} — SerpApi: {n_chunks} chunk(s) of ≤6 | "
             f"Kiwi MCP: each airport adds separate origin×dest pairs{pair_info}"
         )
+    cnt_lbl = f"{raw_selected_count}+{extra_metro}={len(clean)} lotnisk(a)" if extra_metro > 0 else f"{len(clean)} lotnisk(a)"
     return (
-        f"{len(clean)} lotnisk(a) — SerpApi: {n_chunks} paczek po ≤6 | "
+        f"{cnt_lbl} — SerpApi: {n_chunks} paczek po ≤6 | "
         f"Kiwi MCP: każde lotnisko dodaje osobne pary wylot×cel{pair_info}"
     )
 
@@ -1524,14 +1908,26 @@ def get_column_config() -> dict:
         if is_pl
         else "Return one-way leg price in EUR. Populated for One-Way combos (SerpApi [Matcher]); blank for Kiwi MCP / Round-Trip offers which only provide a consolidated Total EUR."
     )
+    dur_help = (
+        "Czas lotu: wylot + powrót (łącznie), np. 2h 15m + 2h 10m (4h 25m)."
+        if is_pl
+        else "Flight duration: outbound + return (total), e.g. 2h 15m + 2h 10m (4h 25m)."
+    )
     return {
+        "Destination": st.column_config.TextColumn("Kierunek" if is_pl else "Destination"),
+        "Offers": st.column_config.NumberColumn("Oferty" if is_pl else "Offers", format="%d"),
+        "Price Range": st.column_config.TextColumn("Rozpiętość cen" if is_pl else "Price Range"),
         "Price EUR": st.column_config.NumberColumn("Cena EUR" if is_pl else "Price EUR", format="%.2f €"),
         "Total EUR": st.column_config.NumberColumn("Total EUR", format="%.2f €", help=total_help),
+        "Prev EUR": st.column_config.NumberColumn("Poprz. EUR" if is_pl else "Prev EUR", format="%.2f €"),
+        "Delta EUR": st.column_config.NumberColumn("Zmiana EUR" if is_pl else "Delta EUR", format="%+.2f €"),
+        "Price Watch": st.column_config.TextColumn("Zmiana ceny" if is_pl else "Price Watch"),
         "Out EUR": st.column_config.NumberColumn("Wylot EUR" if is_pl else "Out EUR", format="%.2f €", help=out_help),
         "Ret EUR": st.column_config.NumberColumn("Powrót EUR" if is_pl else "Ret EUR", format="%.2f €", help=ret_help),
         "Cena EUR": st.column_config.NumberColumn("Cena EUR" if is_pl else "Price EUR", format="%.2f €"),
         "Nights": st.column_config.NumberColumn("Noce" if is_pl else "Nights", format="%d"),
         "Stops": st.column_config.TextColumn("Przesiadki" if is_pl else "Stops"),
+        "Duration": st.column_config.TextColumn("Czas lotu" if is_pl else "Duration", help=dur_help),
         "Age": st.column_config.TextColumn("Wiek" if is_pl else "Age"),
     }
 
@@ -1560,8 +1956,37 @@ def _extract_clean_carrier_name(val: str) -> str:
     return stripped or cleaned
 
 
+def _format_duration(out_min, ret_min=None, total_min=None) -> str:
+    """Format leg and total durations readably (e.g. '2h 15m + 2h 05m (4h 20m)')."""
+    def _hm(val) -> str:
+        if val is None or val == "":
+            return ""
+        try:
+            m_int = int(round(float(val)))
+        except (TypeError, ValueError):
+            return ""
+        if m_int <= 0:
+            return ""
+        h, m = divmod(m_int, 60)
+        if h > 0 and m > 0:
+            return f"{h}h {m:02d}m"
+        if h > 0:
+            return f"{h}h 00m"
+        return f"{m}m"
+
+    o_s = _hm(out_min)
+    r_s = _hm(ret_min)
+    if o_s and r_s:
+        tot_s = _hm(int(round(float(out_min))) + int(round(float(ret_min))))
+        return f"{o_s} + {r_s} ({tot_s})" if tot_s else f"{o_s} + {r_s}"
+    t_s = _hm(total_min)
+    if t_s:
+        return t_s
+    return o_s or r_s
+
+
 # ---------------------------------------------------------------------------
-# Helper: format results tables (No "Book" column)
+# Helper: format results tables (No "Book" column; includes Duration & arrival times)
 # ---------------------------------------------------------------------------
 def _format_matched_results(rows: list[dict]) -> pd.DataFrame:
     if not rows:
@@ -1571,18 +1996,30 @@ def _format_matched_results(rows: list[dict]) -> pd.DataFrame:
         mock_flag = " [MOCK]" if r.get("is_mock") else ""
         fetched_candidates = [r[k] for k in ("out_fetched_at", "ret_fetched_at") if r.get(k)]
         oldest_fetched = min(fetched_candidates) if fetched_candidates else None
+        out_dep = str(r.get("out_dep_time") or "").strip()
+        out_arr = str(r.get("out_arr_time") or "").strip()
+        ret_dep = str(r.get("ret_dep_time") or "").strip()
+        ret_arr = str(r.get("ret_arr_time") or "").strip()
+        out_dt_str = f"{r['out_date']} {out_dep}-{out_arr}" if (out_dep and out_arr) else f"{r['out_date']} {out_dep}".strip()
+        ret_dt_str = f"{r['ret_date']} {ret_dep}-{ret_arr}" if (ret_dep and ret_arr) else f"{r['ret_date']} {ret_dep}".strip()
+        dur_str = _format_duration(
+            r.get("out_duration_min"),
+            r.get("ret_duration_min"),
+            r.get("total_duration_min"),
+        )
         records.append({
             "Total EUR": round(float(r["total_eur"]), 2),
             "Out EUR": round(float(r["price_out_eur"]), 2),
             "Ret EUR": round(float(r["price_ret_eur"]), 2),
             "Outbound": f"{r['out_orig']}->{r['out_dest']}",
-            "Out Date": f"{r['out_date']} {r.get('out_dep_time', '')}".strip(),
+            "Out Date": out_dt_str,
             "Out Airline": _format_carrier(r.get("out_airline", ""), r.get("out_flight_no", "")),
             "Return": f"{r['ret_orig']}->{r['ret_dest']}",
-            "Ret Date": f"{r['ret_date']} {r.get('ret_dep_time', '')}".strip(),
+            "Ret Date": ret_dt_str,
             "Ret Airline": _format_carrier(r.get("ret_airline", ""), r.get("ret_flight_no", "")),
             "Nights": int(r["nights"]) if r.get("nights") is not None else None,
             "Stops": f"{r.get('out_stops', 0)}+{r.get('ret_stops', 0)}",
+            "Duration": dur_str,
             "Source": f"{r.get('out_provider', '')}{mock_flag}",
             "Age": _format_age(oldest_fetched),
         })
@@ -1592,6 +2029,32 @@ def _format_matched_results(rows: list[dict]) -> pd.DataFrame:
 def _format_kiwi_results(rows: list[dict]) -> pd.DataFrame:
     if not rows:
         return pd.DataFrame()
+
+    def _hm_local(val) -> str:
+        if val is None or val == "":
+            return ""
+        try:
+            mi = int(round(float(val)))
+        except (TypeError, ValueError):
+            return ""
+        if mi <= 0:
+            return ""
+        h, m = divmod(mi, 60)
+        return f"{h}h {m:02d}m" if h > 0 else f"{m}m"
+
+    def _infer_mins(dep_s: str, arr_s: str) -> int | None:
+        if len(dep_s) >= 5 and len(arr_s) >= 5 and ":" in dep_s and ":" in arr_s:
+            try:
+                d_h, d_m = int(dep_s[:2]), int(dep_s[3:5])
+                a_h, a_m = int(arr_s[:2]), int(arr_s[3:5])
+                diff = (a_h * 60 + a_m) - (d_h * 60 + d_m)
+                if diff <= 0:
+                    diff += 1440
+                return diff if 15 <= diff <= 1440 else None
+            except ValueError:
+                return None
+        return None
+
     records = []
     for r in rows:
         mock_flag = " [MOCK]" if r.get("is_mock") else ""
@@ -1602,14 +2065,15 @@ def _format_kiwi_results(rows: list[dict]) -> pd.DataFrame:
         out_price = round(float(r["price_outbound_eur"]), 2) if r.get("price_outbound_eur") is not None else None
         ret_price = round(float(r["price_return_eur"]), 2) if r.get("price_return_eur") is not None else None
 
-        # Dual key lookup from Kiwi/SerpApi parsers and SQLite flights table
         out_d = r.get("outbound_date") or r.get("flight_date") or ""
-        out_dep = r.get("outbound_dep_time") or r.get("departure_time") or ""
+        out_dep = str(r.get("outbound_dep_time") or r.get("departure_time") or "").strip()
+        out_arr = str(r.get("outbound_arr_time") or r.get("arrival_time") or "").strip()
         out_airline = r.get("outbound_airline") or r.get("airline") or ""
         out_fno = r.get("outbound_flight_no") or r.get("flight_no") or ""
 
         ret_d = r.get("return_date") or ""
-        ret_dep = r.get("return_dep_time") or ""
+        ret_dep = str(r.get("return_dep_time") or "").strip()
+        ret_arr = str(r.get("return_arr_time") or "").strip()
         ret_airline = r.get("return_airline") or ""
         ret_fno = r.get("return_flight_no") or ""
 
@@ -1637,19 +2101,33 @@ def _format_kiwi_results(rows: list[dict]) -> pd.DataFrame:
         except (ValueError, TypeError):
             ret_s = 0
 
+        out_dur = r.get("outbound_duration_min") or _infer_mins(out_dep, out_arr)
+        ret_dur = r.get("return_duration_min") or _infer_mins(ret_dep, ret_arr)
+        tot_dur = r.get("duration_min")
+        o_hm, r_hm, t_hm = _hm_local(out_dur), _hm_local(ret_dur), _hm_local(tot_dur)
+        if o_hm and r_hm:
+            sum_hm = _hm_local(int(round(float(out_dur))) + int(round(float(ret_dur))))
+            dur_str = f"{o_hm} + {r_hm} ({sum_hm})"
+        else:
+            dur_str = t_hm or o_hm or r_hm
+
+        out_dt_str = f"{out_d} {out_dep}-{out_arr}" if (out_d and out_dep and out_arr) else f"{out_d} {out_dep}".strip()
+        ret_dt_str = f"{ret_d} {ret_dep}-{ret_arr}" if (ret_d and ret_dep and ret_arr) else f"{ret_d} {ret_dep}".strip()
+
         prov_raw = str(r.get("provider", ""))
         src_label = f"SerpApi [RT]{mock_flag}" if prov_raw.startswith("serpapi") else f"Kiwi{mock_flag}"
 
         rec = {
             "Total EUR": total_price,
             "Outbound": f"{r.get('orig_airport', '')}->{r.get('dest_airport', '')}",
-            "Out Date": f"{out_d} {out_dep}".strip(),
+            "Out Date": out_dt_str,
             "Out Airline": _format_carrier(out_airline, out_fno),
             "Return": f"{ret_orig}->{ret_dest}",
-            "Ret Date": f"{ret_d} {ret_dep}".strip(),
+            "Ret Date": ret_dt_str,
             "Ret Airline": _format_carrier(ret_airline, ret_fno),
             "Nights": nights_val,
             "Stops": f"{out_s}+{ret_s}",
+            "Duration": dur_str,
             "Source": src_label,
             "Age": _format_age(r.get("fetched_at")),
         }
@@ -1751,21 +2229,59 @@ def _apply_column_value_extractor(df: pd.DataFrame, key_prefix: str) -> pd.DataF
         return filtered
 
 
+def _extract_max_leg_stops(val) -> int | None:
+    """Return max single-leg stops from '0+1', '0', etc."""
+    if val is None:
+        return None
+    s = str(val).strip()
+    if not s:
+        return None
+    nums = [int(x) for x in re.findall(r"\d+", s)]
+    return max(nums) if nums else None
+
+
+def _extract_max_leg_duration_min(val) -> int | None:
+    """Return max single-leg duration in minutes from '2h 15m + 2h 05m (4h 20m)' or '2h 30m'."""
+    if val is None:
+        return None
+    if isinstance(val, (int, float)):
+        return int(round(val)) if val > 0 else None
+    s = str(val).strip()
+    if not s:
+        return None
+    # Strip parenthesized total '(4h 20m)' when per-leg durations precede it
+    legs_part = s.split("(")[0].strip() or s
+    leg_chunks = [c.strip() for c in legs_part.split("+") if c.strip()]
+    parsed_legs: list[int] = []
+    for chunk in leg_chunks:
+        if chunk.isdigit():
+            v_i = int(chunk)
+            if v_i > 0:
+                parsed_legs.append(v_i)
+            continue
+        hm = re.search(r"(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?", chunk.lower())
+        if hm and (hm.group(1) or hm.group(2)):
+            mins = int(hm.group(1) or 0) * 60 + int(hm.group(2) or 0)
+            if mins > 0:
+                parsed_legs.append(mins)
+    return max(parsed_legs) if parsed_legs else None
+
+
 def _apply_local_filters(df: pd.DataFrame, key_prefix: str) -> pd.DataFrame:
     if df.empty:
         return df
 
     filtered = df.copy()
+    is_en = st.session_state.get("lang", "EN") == "EN"
 
-    # Identify date and night bounds from current df
     out_date_col = next((c for c in ["Out Date", "Wylot", "out_date", "flight_date"] if c in df.columns), None)
     ret_date_col = next((c for c in ["Ret Date", "Powrót", "ret_date", "return_date"] if c in df.columns), None)
     nights_col = next((c for c in ["Nights", "Noce", "nights"] if c in df.columns), None)
     price_col = next((c for c in ["Total EUR", "Price EUR", "Cena EUR", "price_eur", "total_eur"] if c in df.columns), None)
     airline_cols = [c for c in df.columns if any(k in c for k in ["Airline", "Linia", "airline"])]
     stops_col = next((c for c in ["Stops", "stops"] if c in df.columns), None)
+    dur_col = next((c for c in ["Duration", "duration_min"] if c in df.columns), None)
 
-    # Determine default/min/max for dates
     min_out_d, max_out_d = None, None
     if out_date_col:
         try:
@@ -1794,7 +2310,6 @@ def _apply_local_filters(df: pd.DataFrame, key_prefix: str) -> pd.DataFrame:
         except Exception:
             pass
 
-    # Determine nights bounds
     min_n_val, max_n_val = 1, 30
     if nights_col:
         numeric_nights = pd.to_numeric(df[nights_col], errors="coerce").dropna()
@@ -1802,14 +2317,22 @@ def _apply_local_filters(df: pd.DataFrame, key_prefix: str) -> pd.DataFrame:
             min_n_val = max(0, int(numeric_nights.min()))
             max_n_val = max(min_n_val, int(numeric_nights.max()))
 
-    # Determine price bounds
     max_p_val = 500
     if price_col:
         num_p = pd.to_numeric(df[price_col], errors="coerce").dropna()
         if not num_p.empty:
             max_p_val = max(500, int(num_p.max()) + 10)
 
-    # Extract all destination airports (including sibling return-departure airports) available in results
+    min_dur_m, max_dur_m = None, None
+    if dur_col:
+        obs_durs = [
+            d for d in (df[dur_col].apply(_extract_max_leg_duration_min).tolist())
+            if d is not None and d > 0
+        ]
+        if obs_durs:
+            min_dur_m = max(30, (min(obs_durs) // 15) * 15)
+            max_dur_m = ((max(obs_durs) + 14) // 15) * 15
+
     avail_airports: set[str] = set()
     if "Outbound" in df.columns:
         for val in df["Outbound"].dropna():
@@ -1838,7 +2361,6 @@ def _apply_local_filters(df: pd.DataFrame, key_prefix: str) -> pd.DataFrame:
     sorted_avail_apts = sorted(avail_airports)
     sorted_all_airlines = sorted(all_airlines)
 
-    # Dynamic collision-free dataset signature to reset sliders/multiselects on dataset change
     sig_payload = json.dumps(
         [list(df.columns), sorted_avail_apts, sorted_all_airlines],
         ensure_ascii=True,
@@ -1846,11 +2368,11 @@ def _apply_local_filters(df: pd.DataFrame, key_prefix: str) -> pd.DataFrame:
     sig_hash = hashlib.sha256(sig_payload.encode()).hexdigest()[:8]
     data_sig = (
         f"{len(df)}_{min_out_d}_{max_out_d}_{min_ret_d}_{max_ret_d}_"
-        f"{min_n_val}_{max_n_val}_{max_p_val}_{sig_hash}"
+        f"{min_n_val}_{max_n_val}_{max_p_val}_{max_dur_m}_{sig_hash}"
     )
 
-    # ROW 1: Filter Dep FROM–TO, Filter Ret FROM–TO, Filter Nights (Min–Max), Max price (€)
-    r1_c1, r1_c2, r1_c3, r1_c4 = st.columns([2.5, 2.5, 2.5, 2.5])
+    # ROW 1: Dep range, Ret range, Nights, Max price (€), Max stops / leg, Max leg duration
+    r1_c1, r1_c2, r1_c3, r1_c4, r1_c5, r1_c6 = st.columns([2.1, 2.1, 1.8, 1.3, 1.3, 1.8])
 
     with r1_c1:
         if min_out_d and max_out_d and min_out_d < max_out_d:
@@ -1910,7 +2432,42 @@ def _apply_local_filters(df: pd.DataFrame, key_prefix: str) -> pd.DataFrame:
             key=f"{key_prefix}_flt_maxp_{data_sig}",
         )
 
-    # ROW 2: Region/Metro, Airports (e.g. BCN, CTA), Dep weekdays, Ret weekdays, Carriers, Direct only
+    with r1_c5:
+        stops_opts = ["any", "0", "1", "2"]
+        flt_max_stops_sel = st.selectbox(
+            t("flt_max_stops"),
+            options=stops_opts,
+            index=0,
+            format_func=lambda s: (
+                ("Any" if is_en else "Dowolnie") if s == "any"
+                else (("0 (Direct)" if is_en else "0 (Bezp.)") if s == "0" else f"<= {s}")
+            ),
+            key=f"{key_prefix}_flt_maxstops_{data_sig}",
+        )
+
+    with r1_c6:
+        if dur_col and min_dur_m is not None and max_dur_m is not None and min_dur_m < max_dur_m:
+            dur_step = 15
+            dur_opts = list(range(min_dur_m, max_dur_m + dur_step, dur_step))
+            if max_dur_m not in dur_opts:
+                dur_opts.append(max_dur_m)
+            flt_max_dur = st.select_slider(
+                t("flt_max_dur"),
+                options=dur_opts,
+                value=dur_opts[-1],
+                format_func=lambda m: f"{m // 60}h {m % 60:02d}m",
+                key=f"{key_prefix}_flt_maxdur_{data_sig}",
+            )
+            max_dur_bound = dur_opts[-1]
+        elif dur_col and max_dur_m is not None:
+            st.caption(f"{t('flt_max_dur')}: {max_dur_m // 60}h {max_dur_m % 60:02d}m")
+            flt_max_dur = max_dur_m
+            max_dur_bound = max_dur_m
+        else:
+            flt_max_dur = None
+            max_dur_bound = None
+
+    # ROW 2: Region/Metro, Airports, Dep weekdays, Ret weekdays, Carriers, Direct only shortcut
     r2_c0, r2_c1, r2_c2, r2_c3, r2_c4, r2_c5 = st.columns([2.2, 1.8, 1.8, 1.8, 2.0, 1.4])
 
     with r2_c0:
@@ -1987,6 +2544,22 @@ def _apply_local_filters(df: pd.DataFrame, key_prefix: str) -> pd.DataFrame:
         num_price = pd.to_numeric(filtered[price_col], errors="coerce").fillna(float("inf"))
         filtered = filtered[num_price <= flt_max_price]
 
+    if stops_col:
+        eff_max_stops: int | None = 0 if direct_only else (int(flt_max_stops_sel) if flt_max_stops_sel != "any" else None)
+        if eff_max_stops is not None:
+            filtered = filtered[
+                filtered[stops_col].apply(
+                    lambda v: (_extract_max_leg_stops(v) is not None and _extract_max_leg_stops(v) <= eff_max_stops)
+                )
+            ]
+
+    if dur_col and flt_max_dur is not None and max_dur_bound is not None and flt_max_dur < max_dur_bound:
+        filtered = filtered[
+            filtered[dur_col].apply(
+                lambda v: (_extract_max_leg_duration_min(v) is not None and _extract_max_leg_duration_min(v) <= flt_max_dur)
+            )
+        ]
+
     if sel_reg_metro:
         allowed_reg_iata = _extract_dest_airports_from_regions_and_metros(sel_reg_metro)
         filtered = _filter_df_by_dest_iata(filtered, allowed_reg_iata)
@@ -2043,14 +2616,7 @@ def _apply_local_filters(df: pd.DataFrame, key_prefix: str) -> pd.DataFrame:
                 )
         filtered = filtered[mask]
 
-    if direct_only and stops_col:
-        filtered = filtered[
-            filtered[stops_col].apply(lambda x: str(x).replace(" ", "") in ("0", "0+0"))
-        ]
-
-    # Apply Column Value Extractor
     filtered = _apply_column_value_extractor(filtered, key_prefix)
-
     return filtered
 
 
@@ -2313,7 +2879,7 @@ _COMBINED_COLS = [
     "Total EUR", "Out EUR", "Ret EUR",
     "Outbound", "Out Date", "Out Airline",
     "Return", "Ret Date", "Ret Airline",
-    "Nights", "Stops", "Source", "Age",
+    "Nights", "Stops", "Duration", "Source", "Age",
 ]
 
 
@@ -2333,12 +2899,42 @@ def _build_combined_results_df(
     direct_only: bool = False,
     max_price_eur: float | None = None,
     is_mock: bool = False,
+    expand_metro: bool = True,
+    excluded_dest_airports: list[str] | None = None,
+    ttl_hours: float | None = None,
 ) -> pd.DataFrame:
     """Merge Kiwi MCP, SerpApi One-Way SQL Matcher, and SerpApi Round-Trip results from SQLite."""
     clean_origins = normalize_iata_list(origins)
-    clean_dests = normalize_iata_list(dests)
+    excl_set = set(normalize_iata_list(excluded_dest_airports)) if excluded_dest_airports else set()
+    clean_dests = [d for d in normalize_iata_list(dests) if d not in excl_set]
     if not clean_origins or not clean_dests:
         return pd.DataFrame(columns=_COMBINED_COLS)
+
+    def _hm_c(val) -> str:
+        if val is None or val == "":
+            return ""
+        try:
+            mi = int(round(float(val)))
+        except (TypeError, ValueError):
+            return ""
+        if mi <= 0:
+            return ""
+        h, m = divmod(mi, 60)
+        return f"{h}h {m:02d}m" if h > 0 else f"{m}m"
+
+    def _fmt_dur_c(o_m, r_m=None, tot_m=None) -> str:
+        o_s, r_s, t_s = _hm_c(o_m), _hm_c(r_m), _hm_c(tot_m)
+        if o_s and r_s:
+            s_tot = _hm_c(int(round(float(o_m))) + int(round(float(r_m))))
+            return f"{o_s} + {r_s} ({s_tot})"
+        return t_s or o_s or r_s
+
+    def _fmt_dt_c(d_s: str, dep_s: str, arr_s: str) -> str:
+        dep_c = (dep_s or "").strip()
+        arr_c = (arr_s or "").strip()
+        if d_s and dep_c and arr_c:
+            return f"{d_s} {dep_c}-{arr_c}"
+        return f"{d_s} {dep_c}".strip()
 
     mock_suffix = " [MOCK]" if is_mock else ""
     max_p = float(max_price_eur) if (max_price_eur is not None and max_price_eur > 0) else None
@@ -2354,6 +2950,7 @@ def _build_combined_results_df(
         date_from=dep_from,
         date_to=dep_to,
         is_mock=is_mock,
+        ttl_hours=ttl_hours,
     )
     kiwi_raw = _filter_rt_return_origin(kiwi_raw, clean_origins, allow_diff_return)
     kiwi_filtered = _filter_rows_by_unified_schedule(
@@ -2370,14 +2967,18 @@ def _build_combined_results_df(
         max_price_eur=max_p,
     )
     for r in kiwi_filtered:
-        ret_orig = r.get("return_orig_airport") or r.get("return_orig") or r.get("dest_airport") or ""
+        ret_orig = str(r.get("return_orig_airport") or r.get("return_orig") or r.get("dest_airport") or "").strip().upper()
+        if excl_set and ret_orig in excl_set:
+            continue
         ret_dest = r.get("return_dest_airport") or r.get("return_dest") or r.get("orig_airport") or ""
         out_d = r.get("outbound_date") or r.get("flight_date") or ""
         out_dep = r.get("outbound_dep_time") or r.get("departure_time") or ""
+        out_arr = r.get("outbound_arr_time") or r.get("arrival_time") or ""
         out_al = r.get("outbound_airline") or r.get("airline") or ""
         out_fno = r.get("outbound_flight_no") or r.get("flight_no") or ""
         ret_d = r.get("return_date") or ""
         ret_dep = r.get("return_dep_time") or ""
+        ret_arr = r.get("return_arr_time") or ""
         ret_al = r.get("return_airline") or ""
         ret_fno = r.get("return_flight_no") or ""
         out_s = int(r.get("stops", 0)) if isinstance(r.get("stops"), (int, float)) else 0
@@ -2387,13 +2988,14 @@ def _build_combined_results_df(
             "Out EUR": round(float(r["price_outbound_eur"]), 2) if r.get("price_outbound_eur") is not None else None,
             "Ret EUR": round(float(r["price_return_eur"]), 2) if r.get("price_return_eur") is not None else None,
             "Outbound": f"{r.get('orig_airport', '')}->{r.get('dest_airport', '')}",
-            "Out Date": f"{out_d} {out_dep}".strip(),
+            "Out Date": _fmt_dt_c(out_d, out_dep, out_arr),
             "Out Airline": _format_carrier(out_al, out_fno),
             "Return": f"{ret_orig}->{ret_dest}",
-            "Ret Date": f"{ret_d} {ret_dep}".strip(),
+            "Ret Date": _fmt_dt_c(ret_d, ret_dep, ret_arr),
             "Ret Airline": _format_carrier(ret_al, ret_fno),
             "Nights": int(r["nights"]) if r.get("nights") not in (None, "?") else None,
             "Stops": f"{out_s}+{ret_s}",
+            "Duration": _fmt_dur_c(r.get("outbound_duration_min"), r.get("return_duration_min"), r.get("duration_min")),
             "Source": f"Kiwi{mock_suffix}",
             "Age": _format_age(r.get("fetched_at")),
             "_engine": "kiwi",
@@ -2418,6 +3020,9 @@ def _build_combined_results_df(
         out_weekdays=out_weekdays,
         ret_weekdays=ret_weekdays,
         is_mock=is_mock,
+        expand_metro=expand_metro,
+        excluded_dest_airports=list(excl_set) if excl_set else None,
+        ttl_hours=ttl_hours,
     )
     for r in matched_rows:
         fetched_candidates = [r[k] for k in ("out_fetched_at", "ret_fetched_at") if r.get(k)]
@@ -2427,13 +3032,14 @@ def _build_combined_results_df(
             "Out EUR": round(float(r["price_out_eur"]), 2),
             "Ret EUR": round(float(r["price_ret_eur"]), 2),
             "Outbound": f"{r['out_orig']}->{r['out_dest']}",
-            "Out Date": f"{r['out_date']} {r.get('out_dep_time', '')}".strip(),
+            "Out Date": _fmt_dt_c(r["out_date"], r.get("out_dep_time", ""), r.get("out_arr_time", "")),
             "Out Airline": _format_carrier(r.get("out_airline", ""), r.get("out_flight_no", "")),
             "Return": f"{r['ret_orig']}->{r['ret_dest']}",
-            "Ret Date": f"{r['ret_date']} {r.get('ret_dep_time', '')}".strip(),
+            "Ret Date": _fmt_dt_c(r["ret_date"], r.get("ret_dep_time", ""), r.get("ret_arr_time", "")),
             "Ret Airline": _format_carrier(r.get("ret_airline", ""), r.get("ret_flight_no", "")),
             "Nights": int(r["nights"]) if r.get("nights") is not None else None,
             "Stops": f"{r.get('out_stops', 0)}+{r.get('ret_stops', 0)}",
+            "Duration": _fmt_dur_c(r.get("out_duration_min"), r.get("ret_duration_min"), r.get("total_duration_min")),
             "Source": f"SerpApi [Matcher]{mock_suffix}",
             "Age": _format_age(oldest_fetched),
             "_engine": "serpapi",
@@ -2450,6 +3056,7 @@ def _build_combined_results_df(
             date_from=dep_from,
             date_to=dep_to,
             is_mock=False,
+            ttl_hours=ttl_hours,
         )
         serp_rt_raw = _filter_rt_return_origin(serp_rt_raw, clean_origins, allow_diff_return)
         serp_rt_filtered = _filter_rows_by_unified_schedule(
@@ -2466,6 +3073,9 @@ def _build_combined_results_df(
             max_price_eur=max_p,
         )
         for f in serp_rt_filtered:
+            ret_orig_s = str(f.get("return_orig") or f.get("dest_airport", "")).strip().upper()
+            if excl_set and ret_orig_s in excl_set:
+                continue
             out_s = int(f.get("stops", 0)) if isinstance(f.get("stops"), (int, float)) else 0
             ret_s = int(f.get("return_stops", 0)) if isinstance(f.get("return_stops"), (int, float)) else 0
             combined_records.append({
@@ -2473,13 +3083,14 @@ def _build_combined_results_df(
                 "Out EUR": None,
                 "Ret EUR": None,
                 "Outbound": f"{f.get('orig_airport', '')}->{f.get('dest_airport', '')}",
-                "Out Date": f"{f.get('flight_date', '')} {f.get('departure_time', '')}".strip(),
+                "Out Date": _fmt_dt_c(f.get("flight_date", ""), f.get("departure_time", ""), f.get("arrival_time", "")),
                 "Out Airline": _format_carrier(f.get("airline", ""), f.get("flight_no", "")),
-                "Return": f"{f.get('return_orig') or f.get('dest_airport', '')}->{f.get('return_dest') or f.get('orig_airport', '')}",
-                "Ret Date": f"{f.get('return_date', '')} {f.get('return_dep_time', '')}".strip(),
+                "Return": f"{ret_orig_s}->{f.get('return_dest') or f.get('orig_airport', '')}",
+                "Ret Date": _fmt_dt_c(f.get("return_date", ""), f.get("return_dep_time", ""), f.get("return_arr_time", "")),
                 "Ret Airline": _format_carrier(f.get("return_airline", ""), f.get("return_flight_no", "")),
                 "Nights": int(f["nights"]) if f.get("nights") not in (None, "?") else None,
                 "Stops": f"{out_s}+{ret_s}",
+                "Duration": _fmt_dur_c(f.get("outbound_duration_min"), f.get("return_duration_min"), f.get("duration_min")),
                 "Source": "SerpApi [RT]",
                 "Age": _format_age(f.get("fetched_at")),
                 "_engine": "serpapi",
@@ -2488,13 +3099,15 @@ def _build_combined_results_df(
     if not combined_records:
         return pd.DataFrame(columns=_COMBINED_COLS)
 
-    # Order-independent two-pass deduplication by (Outbound, Out Date, Return, Ret Date):
-    # - If BOTH 'kiwi' and 'serpapi' appear in the same schedule bucket, keep the true cheapest offer
-    #   (breaking price ties in favor of rows with Out EUR/Ret EUR breakdown) and tag 'Kiwi + SerpApi (best)'.
-    # - If only one engine appears in the schedule bucket, deduplicate by exact (schedule + carriers) keeping cheapest.
+    # Order-independent two-pass deduplication by (Outbound, Out Date[:16], Return, Ret Date[:16]):
     sched_buckets: dict[tuple, list[dict]] = {}
     for rec in combined_records:
-        sched_key = (rec["Outbound"], rec["Out Date"], rec["Return"], rec["Ret Date"])
+        sched_key = (
+            rec["Outbound"],
+            str(rec["Out Date"])[:16],
+            rec["Return"],
+            str(rec["Ret Date"])[:16],
+        )
         sched_buckets.setdefault(sched_key, []).append(rec)
 
     deduped_list: list[dict] = []
@@ -2530,10 +3143,475 @@ def _build_combined_results_df(
             df_comb[col] = None
     df_comb = df_comb[_COMBINED_COLS]
     for num_col in ("Total EUR", "Out EUR", "Ret EUR"):
-        df_comb[num_col] = pd.to_numeric(df_comb[num_col], errors="coerce")
-    df_comb["Nights"] = pd.to_numeric(df_comb["Nights"], errors="coerce")
-    df_comb["Stops"] = df_comb["Stops"].astype(str)
+        if num_col in df_comb.columns:
+            df_comb[num_col] = pd.to_numeric(df_comb[num_col], errors="coerce")
+    if "Nights" in df_comb.columns:
+        df_comb["Nights"] = pd.to_numeric(df_comb["Nights"], errors="coerce")
+    if "Stops" in df_comb.columns:
+        df_comb["Stops"] = df_comb["Stops"].astype(str)
     return df_comb
+
+
+def _filter_rt_rows_by_active_airports(
+    rows: list[dict],
+    origins: list[str],
+    active_dests: list[str],
+    ret_allowed_dests: list[str] | None = None,
+    allow_diff_return: bool = True,
+) -> list[dict]:
+    """Ensure cached round-trip rows strictly match currently selected origins & destinations."""
+    orig_set = set(normalize_iata_list(origins))
+    dest_set = set(normalize_iata_list(active_dests))
+    ret_orig_set = set(normalize_iata_list(ret_allowed_dests)) if ret_allowed_dests is not None else dest_set
+    if not orig_set or not dest_set:
+        return []
+    out: list[dict] = []
+    for r in rows:
+        o_apt = str(r.get("orig_airport") or "").strip().upper()
+        d_apt = str(r.get("dest_airport") or "").strip().upper()
+        if o_apt not in orig_set or d_apt not in dest_set:
+            continue
+        r_orig = str(r.get("return_orig_airport") or r.get("return_orig") or d_apt).strip().upper()
+        r_dest = str(r.get("return_dest_airport") or r.get("return_dest") or o_apt).strip().upper()
+        if r_orig and r_orig not in ret_orig_set:
+            continue
+        if allow_diff_return:
+            if r_dest and r_dest not in orig_set:
+                continue
+        else:
+            if r_dest and r_dest != o_apt:
+                continue
+        out.append(r)
+    return out
+
+
+def _filter_matched_rows_by_active_criteria(
+    rows: list[dict],
+    origins: list[str],
+    active_dests: list[str],
+    ret_allowed_dests: list[str],
+    allow_diff_return: bool,
+    out_date_from: str,
+    out_date_to: str,
+    ret_date_from: str,
+    ret_date_to: str,
+    min_nights: int,
+    max_nights: int,
+    out_weekdays: list[str],
+    ret_weekdays: list[str],
+    direct_only: bool,
+) -> list[dict]:
+    """Ensure cached matcher combos strictly respect current multiselects and schedule inputs."""
+    orig_set = set(normalize_iata_list(origins))
+    dest_set = set(normalize_iata_list(active_dests))
+    ret_orig_set = set(normalize_iata_list(ret_allowed_dests))
+    if not orig_set or not dest_set or not ret_orig_set:
+        return []
+    out_wd_idx = {WEEKDAY_INDEX_MAP[w] for w in out_weekdays if w in WEEKDAY_INDEX_MAP}
+    ret_wd_idx = {WEEKDAY_INDEX_MAP[w] for w in ret_weekdays if w in WEEKDAY_INDEX_MAP}
+    if not out_wd_idx or not ret_wd_idx:
+        return []
+    kept: list[dict] = []
+    for r in rows:
+        oo = str(r.get("out_orig") or "").strip().upper()
+        od = str(r.get("out_dest") or "").strip().upper()
+        ro = str(r.get("ret_orig") or "").strip().upper()
+        rd = str(r.get("ret_dest") or "").strip().upper()
+        if oo not in orig_set or od not in dest_set or ro not in ret_orig_set:
+            continue
+        if allow_diff_return:
+            if rd not in orig_set:
+                continue
+        else:
+            if rd != oo:
+                continue
+        if direct_only and (int(r.get("out_stops", 0) or 0) > 0 or int(r.get("ret_stops", 0) or 0) > 0):
+            continue
+        out_dt_s = str(r.get("out_date") or "")[:10]
+        ret_dt_s = str(r.get("ret_date") or "")[:10]
+        if out_date_from and out_dt_s < out_date_from:
+            continue
+        if out_date_to and out_dt_s > out_date_to:
+            continue
+        if ret_date_from and ret_dt_s < ret_date_from:
+            continue
+        if ret_date_to and ret_dt_s > ret_date_to:
+            continue
+        nights_v = r.get("nights")
+        if nights_v is not None and (int(nights_v) < min_nights or int(nights_v) > max_nights):
+            continue
+        try:
+            if datetime.strptime(out_dt_s, "%Y-%m-%d").weekday() not in out_wd_idx:
+                continue
+            if datetime.strptime(ret_dt_s, "%Y-%m-%d").weekday() not in ret_wd_idx:
+                continue
+        except ValueError:
+            pass
+        kept.append(r)
+    return kept
+
+
+def _filter_combined_df_by_active_criteria(
+    df: pd.DataFrame,
+    origins: list[str],
+    active_dests: list[str],
+    ret_allowed_dests: list[str],
+    allow_diff_return: bool,
+    out_date_from: str,
+    out_date_to: str,
+    ret_date_from: str,
+    ret_date_to: str,
+    min_nights: int,
+    max_nights: int,
+    out_weekdays: list[str],
+    ret_weekdays: list[str],
+    direct_only: bool,
+    max_price: float | None,
+) -> pd.DataFrame:
+    """Ensure displayed Combined dataframe strictly matches active origins/dests & schedule."""
+    if df is None or df.empty:
+        return pd.DataFrame(columns=_COMBINED_COLS)
+    orig_set = set(normalize_iata_list(origins))
+    dest_set = set(normalize_iata_list(active_dests))
+    ret_orig_set = set(normalize_iata_list(ret_allowed_dests))
+    if not orig_set or not dest_set or not ret_orig_set:
+        return pd.DataFrame(columns=df.columns)
+    out_wd_idx = {WEEKDAY_INDEX_MAP[w] for w in out_weekdays if w in WEEKDAY_INDEX_MAP}
+    ret_wd_idx = {WEEKDAY_INDEX_MAP[w] for w in ret_weekdays if w in WEEKDAY_INDEX_MAP}
+    if not out_wd_idx or not ret_wd_idx:
+        return pd.DataFrame(columns=df.columns)
+
+    def _keep_row(row) -> bool:
+        ob_parts = str(row.get("Outbound") or "").replace("→", "->").split("->")
+        rt_parts = str(row.get("Return") or "").replace("→", "->").split("->")
+        if len(ob_parts) != 2 or len(rt_parts) != 2:
+            return False
+        oo, od = ob_parts[0].strip().upper(), ob_parts[1].strip().upper()
+        ro, rd = rt_parts[0].strip().upper(), rt_parts[1].strip().upper()
+        if oo not in orig_set or od not in dest_set or ro not in ret_orig_set:
+            return False
+        if allow_diff_return:
+            if rd not in orig_set:
+                return False
+        else:
+            if rd != oo:
+                return False
+        if direct_only:
+            ms = _extract_max_leg_stops(row.get("Stops"))
+            if ms is not None and ms > 0:
+                return False
+        if max_price is not None and max_price > 0:
+            try:
+                if float(row.get("Total EUR", 0)) > max_price:
+                    return False
+            except (TypeError, ValueError):
+                pass
+        out_dt_s = str(row.get("Out Date") or "")[:10]
+        ret_dt_s = str(row.get("Ret Date") or "")[:10]
+        if out_date_from and out_dt_s < out_date_from:
+            return False
+        if out_date_to and out_dt_s > out_date_to:
+            return False
+        if ret_date_from and ret_dt_s < ret_date_from:
+            return False
+        if ret_date_to and ret_dt_s > ret_date_to:
+            return False
+        try:
+            nv = row.get("Nights")
+            if nv is not None and nv == nv:
+                if int(nv) < min_nights or int(nv) > max_nights:
+                    return False
+        except (TypeError, ValueError):
+            pass
+        try:
+            if datetime.strptime(out_dt_s, "%Y-%m-%d").weekday() not in out_wd_idx:
+                return False
+            if datetime.strptime(ret_dt_s, "%Y-%m-%d").weekday() not in ret_wd_idx:
+                return False
+        except ValueError:
+            pass
+        return True
+
+    return df[df.apply(_keep_row, axis=1)]
+
+
+def _render_snapshot_toolbar(
+    df: pd.DataFrame,
+    tab_source: str,
+    key_prefix: str,
+    origins: list[str],
+    dests: list[str],
+    dep_from: str,
+    dep_to: str,
+    ret_from: str,
+    ret_to: str,
+) -> pd.DataFrame:
+    """Render compact Price Watch toolbar above results: Save Snapshot + Compare against baseline."""
+    if df.empty:
+        return df
+
+    is_en = st.session_state.get("lang", "EN") == "EN"
+    snap_flash = st.session_state.pop(f"{key_prefix}_snap_flash", None)
+    if snap_flash:
+        st.success(snap_flash)
+
+    conn_s = db.get_connection()
+    try:
+        snapshots = db.list_result_snapshots(conn_s)
+    finally:
+        conn_s.close()
+
+    sc1, sc2, sc3 = st.columns([2.5, 1.8, 3.2])
+    with sc1:
+        snap_name = st.text_input(
+            t("snap_name_placeholder"),
+            placeholder=t("snap_name_placeholder"),
+            key=f"{key_prefix}_snap_name_in",
+            label_visibility="collapsed",
+        )
+    with sc2:
+        save_snap_clicked = st.button(
+            t("snap_save_btn"),
+            key=f"{key_prefix}_snap_save_btn",
+            width="stretch",
+        )
+    with sc3:
+        snap_map = {s["id"]: s for s in snapshots}
+        snap_opts = [0] + [s["id"] for s in snapshots]
+        cmp_key = f"{key_prefix}_snap_cmp_sel"
+        if cmp_key in st.session_state and st.session_state[cmp_key] not in snap_opts:
+            st.session_state[cmp_key] = 0
+
+        def _fmt_snap_opt(sid: int) -> str:
+            if sid == 0:
+                return t("snap_none_opt")
+            s = snap_map[sid]
+            ts_short = str(s.get("created_at") or "")[:16].replace("T", " ")
+            min_p = f", min {s['min_price']:.0f}€" if s.get("min_price") is not None else ""
+            return f"#{sid} {s['name']} [{s['row_count']} offers{min_p} | {ts_short}]"
+
+        selected_baseline_id = st.selectbox(
+            t("snap_compare_label"),
+            options=snap_opts,
+            format_func=_fmt_snap_opt,
+            key=cmp_key,
+            label_visibility="collapsed",
+        )
+
+    if save_snap_clicked:
+        conn_w = db.get_connection()
+        try:
+            new_sid = db.save_result_snapshot(
+                conn_w,
+                name=snap_name,
+                tab_source=tab_source,
+                rows=df.to_dict("records"),
+                origins=origins,
+                dests=dests,
+                dep_from=dep_from,
+                dep_to=dep_to,
+                ret_from=ret_from,
+                ret_to=ret_to,
+            )
+        finally:
+            conn_w.close()
+        st.session_state[f"{key_prefix}_snap_flash"] = (
+            f"Saved Price Watch snapshot #{new_sid} ({len(df)} offers)."
+            if is_en
+            else f"Zapisano snapshot Price Watch #{new_sid} ({len(df)} ofert)."
+        )
+        st.rerun()
+
+    if selected_baseline_id and selected_baseline_id in snap_map:
+        conn_c = db.get_connection()
+        try:
+            base_items = db.get_snapshot_items(conn_c, selected_baseline_id)
+        finally:
+            conn_c.close()
+        compared_records = db.compare_with_snapshot(
+            df.to_dict("records"),
+            base_items,
+            lang=st.session_state.get("lang", "EN"),
+        )
+        df_cmp = pd.DataFrame(compared_records)
+        for ncol in ("Total EUR", "Prev EUR", "Delta EUR", "Out EUR", "Ret EUR"):
+            if ncol in df_cmp.columns:
+                df_cmp[ncol] = pd.to_numeric(df_cmp[ncol], errors="coerce")
+        base_meta = snap_map[selected_baseline_id]
+        st.caption(
+            f"Comparing against snapshot **#{selected_baseline_id}: {base_meta['name']}** ({str(base_meta['created_at'])[:16].replace('T', ' ')} UTC)"
+            if is_en
+            else f"Porównanie względem snapshotu **#{selected_baseline_id}: {base_meta['name']}** ({str(base_meta['created_at'])[:16].replace('T', ' ')} UTC)"
+        )
+        return df_cmp
+
+    return df
+
+
+def _group_results_df(
+    df: pd.DataFrame,
+    group_mode: str,
+    lang: str = "EN",
+) -> pd.DataFrame:
+    """Aggregate multi-destination results to the single cheapest offer per group, sorted by Total EUR ascending.
+
+    Supported group_mode values:
+      - 'all':        No grouping (returns df unchanged)
+      - 'dest_iata':  Cheapest offer per destination airport IATA (GROUP BY outbound destination IATA)
+      - 'dest_metro': Cheapest offer per destination City / Metro Area (GROUP BY METRO_GROUPS or standalone IATA)
+      - 'dest_date':  Cheapest offer per Destination Airport + Outbound Date (YYYY-MM-DD)
+    """
+    if df is None or df.empty or not group_mode or group_mode == "all":
+        return df
+
+    price_col = (
+        "Total EUR" if "Total EUR" in df.columns
+        else ("Price EUR" if "Price EUR" in df.columns else None)
+    )
+    if price_col is None:
+        return df
+
+    def _dest_iata_from_row(rec: dict) -> str:
+        ob = str(rec.get("Outbound") or "").replace("→", "->").strip()
+        if "->" in ob:
+            rhs = ob.split("->", 1)[1].strip().upper()
+            if rhs:
+                return rhs
+        for col_k in ("dest_airport", "destination_airport", "IATA"):
+            val = str(rec.get(col_k) or "").strip().upper()
+            if val:
+                return val
+        return "?"
+
+    def _stops_sum(rec: dict) -> int:
+        nums = [int(x) for x in re.findall(r"\d+", str(rec.get("Stops") or ""))]
+        return sum(nums) if nums else 99
+
+    def _city_for(code: str) -> str:
+        raw_c = get_city_name(code)
+        return CITY_PL_TO_EN.get(raw_c, raw_c) if lang == "EN" else raw_c
+
+    buckets: dict[str, list[tuple[float, int, str, int, dict, str]]] = {}
+    records = df.to_dict("records")
+    for idx, rec in enumerate(records):
+        try:
+            p_val = float(rec.get(price_col))
+            if p_val != p_val:  # NaN guard
+                continue
+        except (TypeError, ValueError):
+            continue
+
+        dest_code = _dest_iata_from_row(rec)
+        out_d10 = str(rec.get("Out Date") or rec.get("out_date") or rec.get("flight_date") or "")[:10]
+
+        if group_mode == "dest_iata":
+            g_key = dest_code
+        elif group_mode == "dest_metro":
+            g_key = get_metro_group(dest_code)
+        elif group_mode == "dest_date":
+            g_key = f"{dest_code}|{out_d10}"
+        else:
+            return df
+
+        buckets.setdefault(g_key, []).append((p_val, _stops_sum(rec), out_d10, idx, rec, dest_code))
+
+    if not buckets:
+        return df
+
+    avg_word = "avg" if lang == "EN" else "śr."
+    grouped_rows: list[tuple[float, str, dict]] = []
+
+    for g_key, items in buckets.items():
+        # Pick single cheapest offer; break ties by fewest total stops, earliest date, original order
+        best_price, _best_stops, best_d10, _best_idx, best_rec, best_dest = min(
+            items, key=lambda t_it: (t_it[0], t_it[1], t_it[2], t_it[3])
+        )
+        all_prices = [t_it[0] for t_it in items]
+        cnt = len(all_prices)
+        min_p = min(all_prices)
+        max_p = max(all_prices)
+        avg_p = sum(all_prices) / cnt
+
+        if cnt == 1 or abs(max_p - min_p) < 0.005:
+            range_str = f"{min_p:.2f} €"
+        else:
+            range_str = f"{min_p:.0f}–{max_p:.0f} € ({avg_word} {avg_p:.0f} €)"
+
+        city_lbl = _city_for(best_dest)
+        if group_mode == "dest_iata":
+            dest_label = f"{best_dest} — {city_lbl}" if (city_lbl and city_lbl != best_dest) else best_dest
+        elif group_mode == "dest_metro":
+            if g_key != best_dest:
+                dest_label = f"{g_key} ({best_dest} — {city_lbl})" if (city_lbl and city_lbl != best_dest) else f"{g_key} ({best_dest})"
+            else:
+                dest_label = f"{best_dest} — {city_lbl}" if (city_lbl and city_lbl != best_dest) else best_dest
+        else:  # dest_date
+            base_lbl = f"{best_dest} — {city_lbl}" if (city_lbl and city_lbl != best_dest) else best_dest
+            dest_label = f"{base_lbl} [{best_d10}]" if best_d10 else base_lbl
+
+        out_row: dict = {"Destination": dest_label, price_col: round(best_price, 2)}
+        for pw_col in ("Prev EUR", "Delta EUR", "Price Watch"):
+            if pw_col in best_rec:
+                out_row[pw_col] = best_rec[pw_col]
+        out_row["Offers"] = cnt
+        out_row["Price Range"] = range_str
+
+        for k, v in best_rec.items():
+            if k not in out_row:
+                out_row[k] = v
+
+        grouped_rows.append((best_price, dest_label, out_row))
+
+    grouped_rows.sort(key=lambda x: (x[0], x[1]))
+    df_out = pd.DataFrame([x[2] for x in grouped_rows])
+    for ncol in (price_col, "Prev EUR", "Delta EUR", "Out EUR", "Ret EUR"):
+        if ncol in df_out.columns:
+            df_out[ncol] = pd.to_numeric(df_out[ncol], errors="coerce")
+    if "Offers" in df_out.columns:
+        df_out["Offers"] = pd.to_numeric(df_out["Offers"], errors="coerce").fillna(0).astype(int)
+    if "Nights" in df_out.columns:
+        df_out["Nights"] = pd.to_numeric(df_out["Nights"], errors="coerce")
+    return df_out
+
+
+def _render_grouping_view_bar(df: pd.DataFrame, key_prefix: str) -> pd.DataFrame:
+    """Render bilingual Grouping / View Mode selector and return aggregated or full DataFrame."""
+    if df is None or df.empty:
+        return df
+
+    lang = st.session_state.get("lang", "EN")
+    is_en = lang == "EN"
+    mode_opts = ["all", "dest_iata", "dest_metro", "dest_date"]
+    mode_key = f"{key_prefix}_group_mode"
+    if st.session_state.get(mode_key) not in mode_opts:
+        st.session_state[mode_key] = "all"
+
+    mode_labels = {
+        "all": t("grp_opt_all"),
+        "dest_iata": t("grp_opt_dest_iata"),
+        "dest_metro": t("grp_opt_dest_metro"),
+        "dest_date": t("grp_opt_dest_date"),
+    }
+
+    selected_mode = st.radio(
+        t("grp_mode_label"),
+        options=mode_opts,
+        format_func=lambda m: mode_labels.get(m, m),
+        horizontal=True,
+        key=mode_key,
+    )
+
+    if selected_mode == "all":
+        return df
+
+    total_before = len(df)
+    grouped_df = _group_results_df(df, selected_mode, lang=lang)
+    st.caption(
+        f"GROUP BY active: showing **{len(grouped_df)} cheapest row(s)** collapsed from **{total_before} matching offers** (sorted by Total EUR)."
+        if is_en
+        else f"Aktywne GRUPOWANIE: wyświetlono **{len(grouped_df)} najtańszych pozycji** zagregowanych z **{total_before} pasujących ofert** (wg Total EUR)."
+    )
+    return grouped_df
 
 
 # =========================================================================
@@ -2657,6 +3735,13 @@ with tab_kiwi:
             on_change=_sync_shared_field, args=("kb", "dir"),
         )
 
+        if user_max_calls >= 15 and not st.session_state.mock_mode:
+            st.warning(
+                f"**VERY RISKY ({user_max_calls} HTTP):** High IP rate-limit / ban risk on Kiwi MCP! Recommended <= 12."
+                if st.session_state.get("lang", "EN") == "EN"
+                else f"**BARDZO RYZYKOWNE ({user_max_calls} HTTP):** Wysokie ryzyko bana / blokady IP w Kiwi MCP! Zalecane <= 12."
+            )
+
         kiwi_dryrun = st.button(t("btn_dryrun"), key="kb_dr", width="stretch")
         kiwi_exec = st.button(
             t("btn_search"), key="kb_ex", width="stretch",
@@ -2677,6 +3762,9 @@ with tab_kiwi:
             width="stretch",
             on_click=_reset_query_forms,
         )
+
+    if kiwi_dryrun or kiwi_exec or kiwi_load_sql or kiwi_add_fav:
+        st.session_state["last_active_engine_tab"] = "kiwi"
 
     kiwi_dest_src_norm = "region" if kiwi_dest_source in (t("region"), "Region") else "metro"
     kiwi_dest_groups_sel = list(
@@ -2783,15 +3871,23 @@ with tab_kiwi:
                     date_from=str(kiwi_date_from),
                     date_to=str(kiwi_date_to),
                     is_mock=st.session_state.mock_mode,
+                    ttl_hours=cache_ttl,
                 )
             finally:
                 conn.close()
+            loaded = _filter_rt_rows_by_active_airports(
+                loaded,
+                origins=kiwi_origins,
+                active_dests=kiwi_dests,
+                ret_allowed_dests=kiwi_dests,
+                allow_diff_return=True,
+            )
             loaded.sort(key=lambda x: x.get("price_eur", 9999))
             st.session_state.kiwi_results = loaded
             st.success(
-                f"Loaded {len(loaded)} offers directly from local SQLite (0 API calls)."
+                f"Loaded {len(loaded)} fresh offers from local SQLite (0 API calls, TTL <= {cache_ttl}h)."
                 if st.session_state.get("lang", "EN") == "EN"
-                else f"Wczytano {len(loaded)} ofert bezpośrednio z lokalnej bazy SQLite (0 zapytań API)."
+                else f"Wczytano {len(loaded)} aktualnych ofert z lokalnej bazy SQLite (0 API, TTL <= {cache_ttl}h)."
             )
 
     if kiwi_exec:
@@ -2861,7 +3957,7 @@ with tab_kiwi:
                             done += 1
                             progress.progress(min(done / max(total_pairs, 1), 1.0))
                 else:
-                    # LIVE Kiwi MCP
+                    # LIVE Kiwi MCP — jitter sleep ONLY between requests, never after the last call
                     client = kiwi_mcp.KiwiMCPClient()
                     consecutive_errors = 0
                     skipped_count = 0
@@ -2901,6 +3997,9 @@ with tab_kiwi:
                             }
 
                             try:
+                                if http_sent > 0:
+                                    jitter_delay = random.uniform(2.0, 3.5) if http_sent >= 5 else random.uniform(1.2, 2.6)
+                                    time.sleep(jitter_delay)
                                 http_sent += 1
                                 raw = client.search_flight(
                                     fly_from=orig,
@@ -2935,13 +4034,11 @@ with tab_kiwi:
                                         "price_eur": p["price_eur"],
                                         "currency": "EUR",
                                         "stops": p.get("stops", 0),
-                                        "duration_min": None,
+                                        "duration_min": p.get("duration_min"),
                                         "is_mock": False,
                                         "raw_json": json.dumps(p),
                                     })
                                 db.store_flights(conn, "kiwi_mcp", params, flight_dicts, is_mock=False)
-                                jitter_delay = random.uniform(2.0, 3.5) if http_sent >= 5 else random.uniform(1.2, 2.6)
-                                time.sleep(jitter_delay)
                             except Exception as e:
                                 consecutive_errors += 1
                                 safe_err = safety._redact_api_key(str(e))
@@ -2969,7 +4066,6 @@ with tab_kiwi:
 
                 progress.empty()
 
-                # Query full dataset from SQLite across the whole requested range [kiwi_date_from, kiwi_date_to]
                 loaded = db.query_flights_by_criteria(
                     conn,
                     origins=kiwi_origins,
@@ -2979,6 +4075,7 @@ with tab_kiwi:
                     date_from=str(kiwi_date_from),
                     date_to=str(kiwi_date_to),
                     is_mock=st.session_state.mock_mode,
+                    ttl_hours=cache_ttl,
                 )
                 loaded.sort(key=lambda x: x.get("price_eur", 9999))
                 st.session_state.kiwi_results = loaded
@@ -2992,10 +4089,17 @@ with tab_kiwi:
                     conn.close()
                 st.session_state.search_running = False
 
-    # Display Kiwi results
+    # Display Kiwi results (strictly filtered by active origin & destination multiselects)
     if st.session_state.kiwi_results:
-        filtered_results = _filter_rows_by_unified_schedule(
+        active_kiwi_rows = _filter_rt_rows_by_active_airports(
             st.session_state.kiwi_results,
+            origins=kiwi_origins,
+            active_dests=kiwi_dests,
+            ret_allowed_dests=kiwi_dests,
+            allow_diff_return=True,
+        )
+        filtered_results = _filter_rows_by_unified_schedule(
+            active_kiwi_rows,
             out_date_from=str(kiwi_date_from),
             out_date_to=str(kiwi_date_to),
             ret_date_from=str(kiwi_ret_from),
@@ -3011,6 +4115,13 @@ with tab_kiwi:
         if not df.empty:
             st.markdown(f"**{len(df)} {t('offers')}**")
             df = _apply_local_filters(df, "kb")
+            df = _render_snapshot_toolbar(
+                df, "kiwi", "kb",
+                origins=kiwi_origins, dests=kiwi_dests,
+                dep_from=str(kiwi_date_from), dep_to=str(kiwi_date_to),
+                ret_from=str(kiwi_ret_from), ret_to=str(kiwi_ret_to),
+            )
+            df = _render_grouping_view_bar(df, "kb")
             st.dataframe(df, column_config=get_column_config(), width="stretch", hide_index=True)
         else:
             st.info(t("no_results"))
@@ -3050,10 +4161,14 @@ with tab_exact:
             on_change=_sync_shared_field, args=("ec", "dsrc"),
         )
         if exact_dest_source in (t("region"), "Region"):
+            ec_dest_prefix = "ec_dreg"
+            ec_dest_groups_dict = DESTINATION_REGIONS
             exact_dests = _compact_airport_selector(
                 t("target_region"), DESTINATION_REGIONS, "ec_dreg", peer_prefixes=("kb_dreg", "cb_dreg"),
             )
         else:
+            ec_dest_prefix = "ec_dmet"
+            ec_dest_groups_dict = METRO_GROUPS
             exact_dests = _compact_airport_selector(
                 t("metro_group"), METRO_GROUPS, "ec_dmet", peer_prefixes=("kb_dmet", "cb_dmet"),
             )
@@ -3064,10 +4179,12 @@ with tab_exact:
             on_change=_sync_widget_value, args=("ec_metro_expand", "cb_metro_expand"),
         )
 
-        active_dests = expand_with_metro_siblings(exact_dests) if ec_metro_expand else normalize_iata_list(exact_dests)
+        active_dests, ec_excluded_dests = _resolve_active_dests(
+            exact_dests, bool(ec_metro_expand), ec_dest_prefix, ec_dest_groups_dict,
+        )
 
         if active_dests:
-            st.caption(_format_chunk_caption(active_dests))
+            st.caption(_format_chunk_caption(active_dests, raw_selected_count=len(exact_dests)))
 
     with ec3:
         st.markdown(f"**{t('when_stay')}**")
@@ -3107,7 +4224,6 @@ with tab_exact:
                 on_change=_sync_shared_field, args=("ec", "nmax"),
             )
 
-        # Weekday filters
         _sync_weekdays_with_date_range(exact_date_from, exact_date_to, "ec_owd", "ec_prev_out_range")
         _sync_weekdays_with_date_range(exact_ret_from, exact_ret_to, "ec_rwd", "ec_prev_ret_range")
 
@@ -3165,6 +4281,9 @@ with tab_exact:
             on_click=_reset_query_forms,
         )
 
+    if exact_dryrun or exact_exec or exact_load_sql or exact_add_fav:
+        st.session_state["last_active_engine_tab"] = "exact"
+
     exact_dest_src_norm = "region" if exact_dest_source in (t("region"), "Region") else "metro"
     exact_dest_groups_sel = list(
         st.session_state.get("ec_dreg_groups" if exact_dest_src_norm == "region" else "ec_dmet_groups", [])
@@ -3176,7 +4295,9 @@ with tab_exact:
         "dest_source": exact_dest_src_norm,
         "dest_groups": exact_dest_groups_sel,
         "dests": list(exact_dests),
+        "excluded_dests": list(ec_excluded_dests),
         "metro_expand": bool(ec_metro_expand),
+        "metro_expand_explicit": bool(ec_metro_expand),
         "dep_from": str(exact_date_from),
         "dep_to": str(exact_date_to),
         "ret_from": str(exact_ret_from),
@@ -3208,7 +4329,6 @@ with tab_exact:
             )
             st.rerun()
 
-    # Generate outbound dates
     if exact_origins and active_dests:
         out_dates = _generate_dates_in_range(
             datetime.combine(exact_date_from, datetime.min.time()),
@@ -3266,7 +4386,6 @@ with tab_exact:
             else:
                 total_q = len(out_chunk_pairs) * len(rt_date_pairs)
 
-            # Check cache (exact hash + superset/subset airport coverage)
             cache_prov = "mock" if st.session_state.mock_mode else "serpapi_gf"
             conn = db.get_connection()
             cached_count = 0
@@ -3378,6 +4497,9 @@ with tab_exact:
                         out_weekdays=out_weekdays,
                         ret_weekdays=ret_weekdays,
                         is_mock=st.session_state.mock_mode,
+                        expand_metro=bool(ec_metro_expand),
+                        excluded_dest_airports=ec_excluded_dests,
+                        ttl_hours=cache_ttl,
                     )
                     st.session_state.exact_results = ("matched", matched)
                     st.success(
@@ -3395,8 +4517,20 @@ with tab_exact:
                         date_from=str(exact_date_from),
                         date_to=str(exact_date_to),
                         is_mock=st.session_state.mock_mode,
+                        ttl_hours=cache_ttl,
                     )
-                    loaded = _filter_rt_return_origin(loaded, exact_origins, allow_diff_return)
+                    ec_ret_allowed_load = (
+                        expand_with_metro_siblings(active_dests, excluded_airports=ec_excluded_dests)
+                        if ec_metro_expand
+                        else list(active_dests)
+                    )
+                    loaded = _filter_rt_rows_by_active_airports(
+                        loaded,
+                        origins=exact_origins,
+                        active_dests=active_dests,
+                        ret_allowed_dests=ec_ret_allowed_load,
+                        allow_diff_return=bool(allow_diff_return),
+                    )
                     loaded = _filter_rows_by_unified_schedule(
                         loaded,
                         out_date_from=str(exact_date_from),
@@ -3450,7 +4584,6 @@ with tab_exact:
                 ret_to_s = str(exact_ret_to)
 
                 if st.session_state.mock_mode:
-                    # MOCK
                     if is_oneway:
                         total_mock_steps = max(
                             len(out_chunk_pairs) * len(out_dates) + len(in_chunk_pairs) * len(ret_dates),
@@ -3500,11 +4633,13 @@ with tab_exact:
                             out_weekdays=out_weekdays,
                             ret_weekdays=ret_weekdays,
                             is_mock=True,
+                            expand_metro=bool(ec_metro_expand),
+                            excluded_dest_airports=ec_excluded_dests,
+                            ttl_hours=cache_ttl,
                         )
                         st.session_state.exact_results = ("matched", matched)
                         st.success(f"Matcher: {len(matched)} {t('combos')}")
                     else:
-                        # RT mock (stored in SQLite with chunked type=1 cache keys)
                         mock_rt_tasks: list[tuple[list[str], list[str], str, str, int]] = []
                         for dep_c, arr_c in out_chunk_pairs:
                             for od in out_dates:
@@ -3560,6 +4695,7 @@ with tab_exact:
                             date_from=str(exact_date_from),
                             date_to=str(exact_date_to),
                             is_mock=True,
+                            ttl_hours=cache_ttl,
                         )
                         all_rt = _filter_rt_return_origin(all_rt, exact_origins, allow_diff_return)
                         all_rt = _filter_rows_by_unified_schedule(
@@ -3578,7 +4714,7 @@ with tab_exact:
                         st.session_state.exact_results = ("kiwi", all_rt)
                         st.success(f"{len(all_rt)} {t('offers')} RT")
                 else:
-                    # LIVE SerpApi
+                    # LIVE SerpApi — jitter sleep ONLY between requests, never after the last call
                     http_sent = 0
                     skipped_count = 0
                     effective_max = min(user_max_calls, safety.HARD_MAX_CALLS_PER_SEARCH)
@@ -3598,8 +4734,6 @@ with tab_exact:
                             for rd in ret_dates:
                                 inbound_tasks.append((dep_id, arr_id, rd, "inbound"))
 
-                        # Interleave outbound and inbound tasks (1 out, 1 in, ...) so batch fetching
-                        # immediately populates both directions in SQLite on the very first batch.
                         interleaved_tasks: list[tuple[str, str, str, str]] = []
                         for idx in range(max(len(outbound_tasks), len(inbound_tasks))):
                             if idx < len(outbound_tasks):
@@ -3632,6 +4766,8 @@ with tab_exact:
                                     "type": 2,
                                 }
                                 try:
+                                    if http_sent > 0:
+                                        time.sleep(random.uniform(0.35, 0.9))
                                     api_params = serpapi_client.build_google_flights_params(
                                         departure_id=dep_id,
                                         arrival_id=arr_id,
@@ -3654,7 +4790,6 @@ with tab_exact:
                                     http_sent += 1
                                     done_live += 1
                                     progress.progress(min(done_live / total_live_steps, 1.0))
-                                    time.sleep(random.uniform(0.4, 1.1))
                                 except safety.APIError as e:
                                     st.warning(f"{direction_label.capitalize()} {dep_id}->{arr_id} {d_str}: {e}")
                                     break
@@ -3666,7 +4801,6 @@ with tab_exact:
                                 else f"Reached limit of {effective_max} HTTP requests. Skipped {skipped_count} queries."
                             )
 
-                        # Run matcher across all matching cached flights in SQLite
                         matched = match_roundtrips(
                             conn,
                             origin_airports=exact_origins,
@@ -3684,12 +4818,14 @@ with tab_exact:
                             out_weekdays=out_weekdays,
                             ret_weekdays=ret_weekdays,
                             is_mock=False,
+                            expand_metro=bool(ec_metro_expand),
+                            excluded_dest_airports=ec_excluded_dests,
+                            ttl_hours=cache_ttl,
                         )
                         st.session_state.exact_results = ("matched", matched)
                         st.success(f"{http_sent} HTTP | Matcher: {len(matched)} {t('combos')}")
 
                     else:
-                        # Round-Trip LIVE
                         live_rt_tasks: list[tuple[str, str, str, str]] = []
                         for o_chunk, d_chunk in out_chunk_pairs:
                             dep_id = ",".join(o_chunk)
@@ -3727,6 +4863,8 @@ with tab_exact:
                                 p = {"departure_id": dep_id, "arrival_id": arr_id,
                                      "outbound_date": od, "return_date": rd, "type": 1}
                                 try:
+                                    if http_sent > 0:
+                                        time.sleep(random.uniform(0.35, 0.9))
                                     api_params = serpapi_client.build_google_flights_params(
                                         departure_id=dep_id, arrival_id=arr_id,
                                         outbound_date=od, return_date=rd, trip_type=1,
@@ -3745,7 +4883,6 @@ with tab_exact:
                                     http_sent += 1
                                     done_rt_live += 1
                                     progress.progress(min(done_rt_live / total_rt_live, 1.0))
-                                    time.sleep(random.uniform(0.4, 1.1))
                                 except safety.APIError as e:
                                     st.warning(f"RT {dep_id}->{arr_id} {od}/{rd}: {e}")
                                     break
@@ -3766,6 +4903,7 @@ with tab_exact:
                             date_from=str(exact_date_from),
                             date_to=str(exact_date_to),
                             is_mock=False,
+                            ttl_hours=cache_ttl,
                         )
                         all_rt_results = _filter_rt_return_origin(all_rt_results, exact_origins, allow_diff_return)
                         all_rt_results = _filter_rows_by_unified_schedule(
@@ -3794,19 +4932,53 @@ with tab_exact:
                     conn.close()
                 st.session_state.search_running = False
 
-    # Display Exact results
+    # Display Exact results (strictly filtered by active origin & destination multiselects)
     if st.session_state.exact_results:
         rtype, rdata = st.session_state.exact_results
+        ec_ret_allowed = (
+            expand_with_metro_siblings(active_dests, excluded_airports=ec_excluded_dests)
+            if ec_metro_expand
+            else list(active_dests)
+        )
         if rtype == "matched":
-            df = _format_matched_results(rdata)
+            active_matched = _filter_matched_rows_by_active_criteria(
+                rdata,
+                origins=exact_origins,
+                active_dests=active_dests,
+                ret_allowed_dests=ec_ret_allowed,
+                allow_diff_return=bool(allow_diff_return),
+                out_date_from=str(exact_date_from),
+                out_date_to=str(exact_date_to),
+                ret_date_from=str(exact_ret_from),
+                ret_date_to=str(exact_ret_to),
+                min_nights=int(exact_nmin),
+                max_nights=int(exact_nmax),
+                out_weekdays=out_weekdays,
+                ret_weekdays=ret_weekdays,
+                direct_only=bool(exact_direct),
+            )
+            df = _format_matched_results(active_matched)
             if not df.empty:
                 st.markdown(f"**{len(df)} {t('combos')}**")
                 df = _apply_local_filters(df, "ec")
+                df = _render_snapshot_toolbar(
+                    df, "exact", "ec",
+                    origins=exact_origins, dests=active_dests,
+                    dep_from=str(exact_date_from), dep_to=str(exact_date_to),
+                    ret_from=str(exact_ret_from), ret_to=str(exact_ret_to),
+                )
+                df = _render_grouping_view_bar(df, "ec")
                 st.dataframe(df, column_config=get_column_config(), width="stretch", hide_index=True)
             else:
                 st.info(t("no_results"))
         elif rtype in ("kiwi", "rt_live"):
-            filtered_rt = _filter_rt_return_origin(rdata, exact_origins, allow_diff_return)
+            filtered_rt = _filter_rt_rows_by_active_airports(
+                rdata,
+                origins=exact_origins,
+                active_dests=active_dests,
+                ret_allowed_dests=ec_ret_allowed,
+                allow_diff_return=bool(allow_diff_return),
+            )
             filtered_rt = _filter_rows_by_unified_schedule(
                 filtered_rt,
                 out_date_from=str(exact_date_from),
@@ -3823,7 +4995,15 @@ with tab_exact:
             if not df.empty:
                 lbl_unit = t("offers") if rtype == "kiwi" else t("results")
                 st.markdown(f"**{len(df)} {lbl_unit} RT**")
-                df = _apply_local_filters(df, "ec_rt" if rtype == "kiwi" else "ec_rtl")
+                rt_pfx = "ec_rt" if rtype == "kiwi" else "ec_rtl"
+                df = _apply_local_filters(df, rt_pfx)
+                df = _render_snapshot_toolbar(
+                    df, "exact", rt_pfx,
+                    origins=exact_origins, dests=active_dests,
+                    dep_from=str(exact_date_from), dep_to=str(exact_date_to),
+                    ret_from=str(exact_ret_from), ret_to=str(exact_ret_to),
+                )
+                df = _render_grouping_view_bar(df, rt_pfx)
                 st.dataframe(df, column_config=get_column_config(), width="stretch", hide_index=True)
             else:
                 st.info(t("no_results"))
@@ -3863,10 +5043,14 @@ with tab_combined:
             on_change=_sync_shared_field, args=("cb", "dsrc"),
         )
         if comb_dest_source in (t("region"), "Region"):
+            cb_dest_prefix = "cb_dreg"
+            cb_dest_groups_dict = DESTINATION_REGIONS
             comb_dests = _compact_airport_selector(
                 t("target_region"), DESTINATION_REGIONS, "cb_dreg", peer_prefixes=("kb_dreg", "ec_dreg"),
             )
         else:
+            cb_dest_prefix = "cb_dmet"
+            cb_dest_groups_dict = METRO_GROUPS
             comb_dests = _compact_airport_selector(
                 t("metro_group"), METRO_GROUPS, "cb_dmet", peer_prefixes=("kb_dmet", "ec_dmet"),
             )
@@ -3876,9 +5060,11 @@ with tab_combined:
             key="cb_metro_expand",
             on_change=_sync_widget_value, args=("cb_metro_expand", "ec_metro_expand"),
         )
-        comb_active_dests = expand_with_metro_siblings(comb_dests) if comb_metro_expand else normalize_iata_list(comb_dests)
+        comb_active_dests, cb_excluded_dests = _resolve_active_dests(
+            comb_dests, bool(comb_metro_expand), cb_dest_prefix, cb_dest_groups_dict,
+        )
         if comb_active_dests:
-            st.caption(_format_combined_airport_caption(comb_active_dests, peer_airports=comb_origins))
+            st.caption(_format_combined_airport_caption(comb_active_dests, peer_airports=comb_origins, raw_selected_count=len(comb_dests)))
 
     with cb3:
         st.markdown(f"**{t('when_stay')}**")
@@ -3953,6 +5139,13 @@ with tab_combined:
             on_change=_sync_shared_field, args=("cb", "dir"),
         )
 
+        if user_max_calls >= 15 and not st.session_state.mock_mode:
+            st.warning(
+                f"**VERY RISKY ({user_max_calls} HTTP):** High Kiwi MCP rate-limit / IP ban risk at large batch sizes!"
+                if st.session_state.get("lang", "EN") == "EN"
+                else f"**BARDZO RYZYKOWNE ({user_max_calls} HTTP):** Wysokie ryzyko bana / blokady IP w Kiwi MCP przy dużych seriach!"
+            )
+
         comb_dryrun = st.button(t("btn_dryrun"), key="cb_dr", width="stretch")
         comb_exec = st.button(
             t("btn_search_both"), key="cb_ex", width="stretch",
@@ -3974,6 +5167,9 @@ with tab_combined:
             on_click=_reset_query_forms,
         )
 
+    if comb_dryrun or comb_exec or comb_load_sql or comb_add_fav:
+        st.session_state["last_active_engine_tab"] = "combined"
+
     comb_dest_src_norm = "region" if comb_dest_source in (t("region"), "Region") else "metro"
     comb_dest_groups_sel = list(
         st.session_state.get("cb_dreg_groups" if comb_dest_src_norm == "region" else "cb_dmet_groups", [])
@@ -3985,7 +5181,9 @@ with tab_combined:
         "dest_source": comb_dest_src_norm,
         "dest_groups": comb_dest_groups_sel,
         "dests": list(comb_dests),
+        "excluded_dests": list(cb_excluded_dests),
         "metro_expand": bool(comb_metro_expand),
+        "metro_expand_explicit": bool(comb_metro_expand),
         "dep_from": str(comb_date_from),
         "dep_to": str(comb_date_to),
         "ret_from": str(comb_ret_from),
@@ -4053,7 +5251,6 @@ with tab_combined:
         else:
             conn = db.get_connection()
             try:
-                # 1. Kiwi MCP cost
                 kiwi_total_q = kiwi_mcp.count_kiwi_queries(comb_origins, comb_active_dests)
                 kiwi_cached = 0
                 for orig in comb_origins:
@@ -4072,7 +5269,6 @@ with tab_combined:
                             kiwi_cached += 1
                 kiwi_http_needed = max(0, kiwi_total_q - kiwi_cached)
 
-                # 2. SerpApi One-Way cost (exact hash + superset/subset airport coverage)
                 c_orig_chunks = serpapi_client.chunk_airports(comb_origins, 6)
                 c_dest_chunks = serpapi_client.chunk_airports(comb_active_dests, 6)
                 c_out_pairs = _build_serpapi_chunk_pairs(comb_origins, comb_active_dests)
@@ -4163,14 +5359,17 @@ with tab_combined:
                     direct_only=bool(comb_direct),
                     max_price_eur=float(comb_max_price) if comb_max_price > 0 else None,
                     is_mock=st.session_state.mock_mode,
+                    expand_metro=bool(comb_metro_expand),
+                    excluded_dest_airports=cb_excluded_dests,
+                    ttl_hours=cache_ttl,
                 )
             finally:
                 conn.close()
             st.session_state.combined_results = df_comb
             st.success(
-                f"Loaded {len(df_comb)} combined deals (Kiwi + SerpApi) from local SQLite (0 API)."
+                f"Loaded {len(df_comb)} combined deals (Kiwi + SerpApi) from local SQLite (0 API, TTL <= {cache_ttl}h)."
                 if st.session_state.lang == "EN"
-                else f"Wczytano {len(df_comb)} połączonych okazji (Kiwi + SerpApi) z lokalnej bazy SQLite (0 API)."
+                else f"Wczytano {len(df_comb)} połączonych okazji (Kiwi + SerpApi) z lokalnej bazy SQLite (0 API, TTL <= {cache_ttl}h)."
             )
 
     # Combined Search Both (Kiwi MCP + SerpApi One-Way within user_max_calls)
@@ -4211,7 +5410,6 @@ with tab_combined:
                         1,
                     )
                     done_mock_comb = 0
-                    # 1. Mock Kiwi
                     for orig in comb_origins:
                         for dest in comb_active_dests:
                             if orig == dest:
@@ -4240,7 +5438,6 @@ with tab_combined:
                                 db.store_flights(conn, "mock", p_k, res_k, is_mock=True)
                             done_mock_comb += 1
                             progress.progress(min(done_mock_comb / total_mock_comb, 1.0))
-                    # 2. Mock SerpApi One-Way legs (chunked type=2 cache keys matching Dry-Run)
                     for oc, dc in c_out_pairs:
                         dep_id = ",".join(oc)
                         arr_id = ",".join(dc)
@@ -4266,7 +5463,7 @@ with tab_combined:
                             done_mock_comb += 1
                             progress.progress(min(done_mock_comb / total_mock_comb, 1.0))
                 else:
-                    # LIVE: collect missing Kiwi pairs and missing interleaved SerpApi One-Way tasks
+                    # LIVE: jitter sleep ONLY between same-provider requests, never after final request
                     missing_kiwi_tasks: list[tuple[str, str, str, str]] = []
                     for orig in comb_origins:
                         for dest in comb_active_dests:
@@ -4335,6 +5532,8 @@ with tab_combined:
                                 "direct_only": bool(comb_direct),
                             }
                             try:
+                                if http_sent_kiwi > 0:
+                                    time.sleep(random.uniform(1.2, 2.4))
                                 http_sent_kiwi += 1
                                 raw_k = k_client.search_flight(
                                     fly_from=orig, fly_to=dest,
@@ -4357,7 +5556,7 @@ with tab_combined:
                                         "airline": pk.get("outbound_airline", ""),
                                         "flight_no": pk.get("outbound_flight_no", ""),
                                         "price_eur": pk["price_eur"], "currency": "EUR",
-                                        "stops": pk.get("stops", 0), "duration_min": None,
+                                        "stops": pk.get("stops", 0), "duration_min": pk.get("duration_min"),
                                         "is_mock": False, "raw_json": json.dumps(pk),
                                     }
                                     for pk in parsed_k
@@ -4366,7 +5565,6 @@ with tab_combined:
                                 db.store_flights(conn, "kiwi_mcp", p_k, k_dicts, is_mock=False)
                                 done_live_comb += 1
                                 progress.progress(min(done_live_comb / total_live_comb, 1.0))
-                                time.sleep(random.uniform(1.2, 2.5))
                             except Exception as exc:
                                 k_consec_err += 1
                                 done_live_comb += 1
@@ -4386,6 +5584,8 @@ with tab_combined:
                                 continue
                             p_s = {"departure_id": dep_id, "arrival_id": arr_id, "outbound_date": d_str, "type": 2}
                             try:
+                                if http_sent_serp > 0:
+                                    time.sleep(random.uniform(0.35, 0.9))
                                 api_p = serpapi_client.build_google_flights_params(
                                     departure_id=dep_id, arrival_id=arr_id, outbound_date=d_str,
                                     trip_type=2, api_key=effective_api_key, stops=None,
@@ -4401,7 +5601,6 @@ with tab_combined:
                                 http_sent_serp += 1
                                 done_live_comb += 1
                                 progress.progress(min(done_live_comb / total_live_comb, 1.0))
-                                time.sleep(random.uniform(0.4, 1.1))
                             except safety.APIError as exc:
                                 st.warning(f"SerpApi {dir_lbl} {dep_id}->{arr_id} {d_str}: {exc}")
                                 break
@@ -4432,6 +5631,9 @@ with tab_combined:
                     direct_only=bool(comb_direct),
                     max_price_eur=float(comb_max_price) if comb_max_price > 0 else None,
                     is_mock=st.session_state.mock_mode,
+                    expand_metro=bool(comb_metro_expand),
+                    excluded_dest_airports=cb_excluded_dests,
+                    ttl_hours=cache_ttl,
                 )
                 st.session_state.combined_results = df_comb
                 st.success(
@@ -4446,12 +5648,40 @@ with tab_combined:
                     conn.close()
                 st.session_state.search_running = False
 
-    # Display Combined results
+    # Display Combined results (strictly filtered by active origin & destination multiselects)
     if st.session_state.combined_results is not None:
-        df_c = st.session_state.combined_results
+        cb_ret_allowed = (
+            expand_with_metro_siblings(comb_active_dests, excluded_airports=cb_excluded_dests)
+            if comb_metro_expand
+            else list(comb_active_dests)
+        )
+        df_c = _filter_combined_df_by_active_criteria(
+            st.session_state.combined_results,
+            origins=comb_origins,
+            active_dests=comb_active_dests,
+            ret_allowed_dests=cb_ret_allowed,
+            allow_diff_return=bool(comb_allow_diff_return),
+            out_date_from=str(comb_date_from),
+            out_date_to=str(comb_date_to),
+            ret_date_from=str(comb_ret_from),
+            ret_date_to=str(comb_ret_to),
+            min_nights=int(comb_nmin),
+            max_nights=int(comb_nmax),
+            out_weekdays=comb_out_weekdays,
+            ret_weekdays=comb_ret_weekdays,
+            direct_only=bool(comb_direct),
+            max_price=float(comb_max_price) if comb_max_price > 0 else None,
+        )
         if isinstance(df_c, pd.DataFrame) and not df_c.empty:
             st.markdown(f"**{len(df_c)} {t('offers')} (Kiwi + SerpApi)**")
             df_c = _apply_local_filters(df_c, "cb")
+            df_c = _render_snapshot_toolbar(
+                df_c, "combined", "cb",
+                origins=comb_origins, dests=comb_active_dests,
+                dep_from=str(comb_date_from), dep_to=str(comb_date_to),
+                ret_from=str(comb_ret_from), ret_to=str(comb_ret_to),
+            )
+            df_c = _render_grouping_view_bar(df_c, "cb")
             st.dataframe(df_c, column_config=get_column_config(), width="stretch", hide_index=True)
         else:
             st.info(t("no_results"))
@@ -4468,6 +5698,127 @@ st.caption(
 )
 
 # ---------------------------------------------------------------------------
+# Dedicated Price Watch — Saved Result Snapshots & Historical Delta Comparison
+# ---------------------------------------------------------------------------
+with st.expander(t("snap_expander_title"), expanded=False):
+    is_en_pw = st.session_state.get("lang", "EN") == "EN"
+    pw_flash = st.session_state.pop("pw_panel_flash", None)
+    if pw_flash:
+        st.success(pw_flash)
+
+    conn_pw = db.get_connection()
+    try:
+        all_snaps = db.list_result_snapshots(conn_pw)
+    finally:
+        conn_pw.close()
+
+    if not all_snaps:
+        st.caption(
+            "No saved snapshots yet. Run any search and click 'Save Snapshot (Price Watch)' above the results table to record a clean baseline decoupled from the working cache."
+            if is_en_pw
+            else "Brak zapisanych snapshotów. Wykonaj wyszukiwanie i kliknij 'Zapisz Snapshot (Price Watch)' nad tabelą wyników, aby zapisać bazę cenową niezależną od roboczego cache'u."
+        )
+    else:
+        snap_summary = [
+            {
+                "ID": s["id"],
+                "Name": s["name"],
+                "Tab": s["tab_source"],
+                "From": s["origins"],
+                "To": s["dests"],
+                "Dep": f"{s['dep_from']}..{s['dep_to']}" if s.get("dep_from") else "",
+                "Offers": s["row_count"],
+                "Min EUR": round(float(s["min_price"]), 2) if s.get("min_price") is not None else None,
+                "Saved (UTC)": str(s.get("created_at") or "")[:19].replace("T", " "),
+            }
+            for s in all_snaps
+        ]
+        st.dataframe(
+            pd.DataFrame(snap_summary),
+            width="stretch",
+            hide_index=True,
+            column_config={"Min EUR": st.column_config.NumberColumn("Min EUR", format="%.2f €")},
+        )
+
+        snap_by_id = {s["id"]: s for s in all_snaps}
+        snap_ids = [s["id"] for s in all_snaps]
+        if st.session_state.get("pw_view_snap_id") not in snap_ids:
+            st.session_state["pw_view_snap_id"] = snap_ids[0]
+        base_opts = [0] + snap_ids
+        if st.session_state.get("pw_base_snap_id") not in base_opts:
+            st.session_state["pw_base_snap_id"] = snap_ids[1] if len(snap_ids) > 1 else 0
+
+        pw_c1, pw_c2, pw_c3 = st.columns([3, 3, 1.5])
+        with pw_c1:
+            view_sid = st.selectbox(
+                "Snapshot to inspect (newer)" if is_en_pw else "Snapshot do podglądu (nowszy)",
+                options=snap_ids,
+                format_func=lambda sid: f"#{sid} {snap_by_id[sid]['name']} ({snap_by_id[sid]['row_count']} offers)",
+                key="pw_view_snap_id",
+            )
+        with pw_c2:
+            base_sid = st.selectbox(
+                "Compare against baseline (older)" if is_en_pw else "Porównaj względem bazy (starszy)",
+                options=base_opts,
+                format_func=lambda sid: (
+                    t("snap_none_opt")
+                    if sid == 0
+                    else f"#{sid} {snap_by_id[sid]['name']} ({str(snap_by_id[sid]['created_at'])[:16].replace('T', ' ')})"
+                ),
+                key="pw_base_snap_id",
+            )
+        with pw_c3:
+            st.write("")
+            if st.button(
+                "Delete Snapshot" if is_en_pw else "Usuń Snapshot",
+                key="pw_del_snap_btn",
+                width="stretch",
+            ):
+                conn_del_pw = db.get_connection()
+                try:
+                    db.delete_result_snapshot(conn_del_pw, view_sid)
+                finally:
+                    conn_del_pw.close()
+                st.session_state["pw_panel_flash"] = (
+                    f"Deleted snapshot #{view_sid}."
+                    if is_en_pw
+                    else f"Usunięto snapshot #{view_sid}."
+                )
+                st.rerun()
+
+        conn_items = db.get_connection()
+        try:
+            cur_items = db.get_snapshot_items(conn_items, view_sid)
+            base_items_pw = db.get_snapshot_items(conn_items, base_sid) if (base_sid and base_sid != view_sid) else []
+        finally:
+            conn_items.close()
+
+        if base_items_pw:
+            cmp_rows = db.compare_with_snapshot(
+                cur_items, base_items_pw, lang=st.session_state.get("lang", "EN")
+            )
+            n_cheaper = sum(1 for r in cmp_rows if isinstance(r.get("Delta EUR"), (int, float)) and r["Delta EUR"] < -0.005)
+            n_higher = sum(1 for r in cmp_rows if isinstance(r.get("Delta EUR"), (int, float)) and r["Delta EUR"] > 0.005)
+            n_same = sum(1 for r in cmp_rows if isinstance(r.get("Delta EUR"), (int, float)) and abs(r["Delta EUR"]) <= 0.005)
+            n_new = sum(1 for r in cmp_rows if r.get("Delta EUR") is None)
+            st.caption(
+                f"Delta summary (#{view_sid} vs #{base_sid}): **{n_cheaper} cheaper** | **{n_higher} more expensive** | **{n_same} unchanged** | **{n_new} NEW**"
+                if is_en_pw
+                else f"Podsumowanie zmian (#{view_sid} vs #{base_sid}): **{n_cheaper} taniej** | **{n_higher} drożej** | **{n_same} bez zmian** | **{n_new} NOWYCH**"
+            )
+            df_pw = pd.DataFrame(cmp_rows)
+        else:
+            clean_cur = [{k: v for k, v in r.items() if not str(k).startswith("_")} for r in cur_items]
+            df_pw = pd.DataFrame(clean_cur)
+
+        if not df_pw.empty:
+            for ncol in ("Total EUR", "Prev EUR", "Delta EUR", "Out EUR", "Ret EUR"):
+                if ncol in df_pw.columns:
+                    df_pw[ncol] = pd.to_numeric(df_pw[ncol], errors="coerce")
+            st.dataframe(df_pw, column_config=get_column_config(), width="stretch", hide_index=True)
+
+
+# ---------------------------------------------------------------------------
 # Full SQLite Cache Viewer + Interactive SQL Console
 # ---------------------------------------------------------------------------
 with st.expander(t("sql_expander_title"), expanded=False):
@@ -4476,14 +5827,14 @@ with st.expander(t("sql_expander_title"), expanded=False):
     preset_queries = {
         t("preset_all_live"): (
             "SELECT id, provider, direction, orig_airport, dest_airport, flight_date, "
-            "departure_time, arrival_time, airline, flight_no, price_eur, stops, raw_json "
-            "FROM flights WHERE is_mock = 0 ORDER BY price_eur ASC"
+            "departure_time, arrival_time, airline, flight_no, price_eur, stops, duration_min, raw_json "
+            "FROM flights WHERE is_mock = 0 ORDER BY price_eur ASC LIMIT 500"
         ),
         t("preset_direct_100"): (
             "SELECT provider, direction, orig_airport, dest_airport, flight_date, "
-            "departure_time, airline, flight_no, price_eur, stops, raw_json "
+            "departure_time, arrival_time, airline, flight_no, price_eur, stops, duration_min, raw_json "
             "FROM flights WHERE is_mock = 0 AND stops = 0 AND price_eur <= 100 "
-            "ORDER BY price_eur ASC"
+            "ORDER BY price_eur ASC LIMIT 500"
         ),
         t("preset_oneway_matcher"): (
             "SELECT ROUND(o.price_eur + r.price_eur, 0) AS total_eur, "
@@ -4548,7 +5899,7 @@ with st.expander(t("sql_expander_title"), expanded=False):
         ),
         t("preset_query_history"): (
             "SELECT query_hash, provider, result_count, fetched_at, is_mock, params_json "
-            "FROM query_cache ORDER BY fetched_at DESC"
+            "FROM query_cache ORDER BY fetched_at DESC LIMIT 300"
         ),
         t("preset_saved_searches"): (
             "SELECT id, CASE WHEN is_favorite = 1 THEN '★ FAV' ELSE 'HIST' END AS type, "
@@ -4557,8 +5908,15 @@ with st.expander(t("sql_expander_title"), expanded=False):
         ),
         t("preset_all_records"): (
             "SELECT id, provider, direction, orig_airport, dest_airport, flight_date, "
-            "departure_time, airline, flight_no, price_eur, stops, is_mock, raw_json "
+            "departure_time, airline, flight_no, price_eur, stops, duration_min, is_mock, raw_json "
             "FROM flights ORDER BY price_eur ASC LIMIT 500"
+        ),
+        t("preset_snapshots"): (
+            "SELECT s.id AS snap_id, s.name AS snapshot_name, s.created_at, "
+            "i.total_eur, i.outbound, i.out_date, i.out_airline, "
+            "i.return_leg, i.ret_date, i.ret_airline, i.nights, i.stops, i.duration, i.source "
+            "FROM snapshot_items i JOIN saved_snapshots s ON s.id = i.snapshot_id "
+            "ORDER BY s.created_at DESC, i.total_eur ASC LIMIT 500"
         ),
     }
 
@@ -4568,7 +5926,6 @@ with st.expander(t("sql_expander_title"), expanded=False):
     if "sql_editor_area" not in st.session_state:
         st.session_state.sql_editor_area = st.session_state.custom_sql_query
 
-    # Quick presets
     p_cols = st.columns(3)
     for idx, (label, q_str) in enumerate(preset_queries.items()):
         with p_cols[idx % 3]:
@@ -4576,7 +5933,6 @@ with st.expander(t("sql_expander_title"), expanded=False):
                 st.session_state.custom_sql_query = q_str
                 st.session_state.sql_editor_area = q_str
 
-    # SQL Text Area
     sql_input = st.text_area(
         t("sql_editor_label"),
         height=110,
@@ -4599,27 +5955,34 @@ with st.expander(t("sql_expander_title"), expanded=False):
         try:
             df_sql = pd.read_sql_query(clean_sql, conn_sql)
 
-            # Auto-extract return fields from raw_json ONLY if at least one row has a non-empty return_date
+            # Fast single-pass raw_json unpacking ONLY when return_date is actually present
             if "raw_json" in df_sql.columns:
-                def _extract_raw_field(raw_val, key):
-                    if raw_val and isinstance(raw_val, str):
+                ret_dates_l: list[str] = []
+                ret_airlines_l: list[str] = []
+                nights_l: list[float | None] = []
+                has_any_ret = False
+                for raw_val in df_sql["raw_json"]:
+                    rd_v, ra_v, n_v = "", "", None
+                    if raw_val and isinstance(raw_val, str) and "return_date" in raw_val:
                         try:
-                            val = json.loads(raw_val).get(key, "")
-                            return "" if val is None else val
+                            d_obj = json.loads(raw_val)
+                            if isinstance(d_obj, dict):
+                                rd_v = str(d_obj.get("return_date") or "").strip()
+                                ra_v = str(d_obj.get("return_airline") or "")
+                                raw_n = d_obj.get("nights")
+                                if raw_n not in (None, "", "?"):
+                                    n_v = float(raw_n)
+                                if rd_v:
+                                    has_any_ret = True
                         except Exception:
-                            return ""
-                    return ""
-
-                ret_dates = df_sql["raw_json"].apply(lambda r: _extract_raw_field(r, "return_date"))
-                ret_airlines = df_sql["raw_json"].apply(lambda r: _extract_raw_field(r, "return_airline"))
-                nights_series = pd.to_numeric(
-                    df_sql["raw_json"].apply(lambda r: _extract_raw_field(r, "nights")),
-                    errors="coerce",
-                )
-                if any(bool(str(x).strip()) for x in ret_dates):
-                    df_sql["return_date"] = ret_dates
-                    df_sql["return_airline"] = ret_airlines
-                    df_sql["nights"] = nights_series
+                            pass
+                    ret_dates_l.append(rd_v)
+                    ret_airlines_l.append(ra_v)
+                    nights_l.append(n_v)
+                if has_any_ret:
+                    df_sql["return_date"] = ret_dates_l
+                    df_sql["return_airline"] = ret_airlines_l
+                    df_sql["nights"] = pd.to_numeric(nights_l, errors="coerce")
                 df_sql = df_sql.drop(columns=["raw_json"])
             elif "nights" in df_sql.columns:
                 df_sql["nights"] = pd.to_numeric(df_sql["nights"], errors="coerce")
@@ -4647,6 +6010,7 @@ with st.expander(t("sql_expander_title"), expanded=False):
                     "offers": st.column_config.NumberColumn("Offers", format="%d"),
                     "nights": st.column_config.NumberColumn("Nights", format="%d"),
                     "stops": st.column_config.NumberColumn("Stops", format="%d"),
+                    "duration_min": st.column_config.NumberColumn("Duration (min)", format="%d"),
                 },
             )
         except Exception as e:

@@ -3,25 +3,21 @@ engine/matcher.py – FlightMatcher SQL-based matcher that JOINs outbound and in
                     flight legs from SQLite into combined round-trip offers.
 
 Matching rules:
-  1. dest_metro_group(outbound) == orig_metro_group(inbound)
-     E.g. land at FCO, return from CIA (both ROME) ✓
-          land at CTA, return from CIY (both SICILY_EAST) ✓
-          land at BGY, return from FCO ✗ (MILAN ≠ ROME)
-
-  2. Return airport in Poland:
+  1. dest_metro_group(outbound) == orig_metro_group(inbound) when expand_metro=True
+     (or strict airport/subset alignment when expand_metro=False / excluded_dest_airports is set).
+  2. Return airport in origin country:
      a) Same airport:  out.orig_airport == ret.dest_airport
      b) Flexible (checkbox): ret.dest_airport IN (user's origin group)
-
   3. Nights = julianday(ret.flight_date) - julianday(out.flight_date)
-     must be between min_nights and max_nights (inclusive).
-
-  4. Both legs must have currency = 'EUR'.
+     between min_nights and max_nights (inclusive).
+  4. Propagates leg durations (out_duration_min, ret_duration_min, total_duration_min),
+     supports TTL freshness filtering, and prefers fresh timestamps over stale historical offers.
 """
 
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from config import expand_with_metro_siblings, normalize_iata_list
 
@@ -30,6 +26,37 @@ WEEKDAY_INDEX_MAP = {
     "Pn": 0, "Wt": 1, "Śr": 2, "Cz": 3, "Pt": 4, "Sb": 5, "Nd": 6,
     "Mon": 0, "Tue": 1, "Wed": 2, "Thu": 3, "Fri": 4, "Sat": 5, "Sun": 6,
 }
+
+
+def _infer_hhmm_duration_min(dep_hhmm: str | None, arr_hhmm: str | None) -> int | None:
+    """Fallback duration estimate from HH:MM strings when provider omitted duration_min."""
+    if not dep_hhmm or not arr_hhmm:
+        return None
+    try:
+        d_parts = str(dep_hhmm)[:5].split(":")
+        a_parts = str(arr_hhmm)[:5].split(":")
+        if len(d_parts) != 2 or len(a_parts) != 2:
+            return None
+        dep_m = int(d_parts[0]) * 60 + int(d_parts[1])
+        arr_m = int(a_parts[0]) * 60 + int(a_parts[1])
+        diff = arr_m - dep_m
+        if diff <= 0:
+            diff += 24 * 60
+        return diff if 15 <= diff <= 1440 else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _parse_utc(ts: str | None) -> datetime | None:
+    if not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(ts))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
 
 
 def match_roundtrips(
@@ -51,35 +78,25 @@ def match_roundtrips(
     ret_weekdays: list[str] | None = None,
     dest_airports: list[str] | None = None,
     is_mock: bool | None = None,
+    expand_metro: bool = True,
+    excluded_dest_airports: list[str] | None = None,
+    ttl_hours: float | None = None,
+    max_stops: int | None = None,
+    max_leg_duration_min: int | None = None,
 ) -> list[dict]:
-    """Run the SQL JOIN matcher and return combined round-trip results.
-
-    Parameters
-    ----------
-    conn : sqlite3.Connection
-    origin_airports : list[str]
-        The set of origin airports the user selected (e.g. ["KRK", "KTW"]).
-    min_nights, max_nights : int
-        Acceptable stay length in nights.
-    allow_different_return_airport : bool
-        If True, the return can land at any airport in *origin_airports*.
-        If False, return must land at the same airport the outbound departed from.
-    max_price_eur : float | None
-        Total price cap (outbound + inbound).
-    direct_only : bool
-        If True, both legs must have stops = 0.
-    airlines_filter : list[str] | None
-        If set, at least one leg must match one of these airline names (substring).
-    query_hashes_outbound / query_hashes_inbound : list[str] | None
-        Restrict matching to specific cached queries.
-    """
-
+    """Run the SQL JOIN matcher and return combined round-trip results."""
     origin_airports = normalize_iata_list(origin_airports)
     if not origin_airports:
         return []
 
+    excluded_set = (
+        set(normalize_iata_list(excluded_dest_airports))
+        if excluded_dest_airports
+        else set()
+    )
+
     if dest_airports is not None:
-        dest_airports = normalize_iata_list(dest_airports)
+        dest_airports = [d for d in normalize_iata_list(dest_airports) if d not in excluded_set]
         if not dest_airports:
             return []
 
@@ -95,29 +112,34 @@ def match_roundtrips(
         if not allowed_ret_py:
             return []
 
-    # Build WHERE fragments with isolated parameter lists
     conditions_out = ["o.direction = 'outbound'", "o.currency = 'EUR'"]
     conditions_ret = ["r.direction = 'inbound'", "r.currency = 'EUR'"]
     params_out: list = []
     params_ret: list = []
 
-    # Origin airports for outbound
     placeholders_orig = ",".join("?" for _ in origin_airports)
     conditions_out.append(f"o.orig_airport IN ({placeholders_orig})")
     params_out.extend(origin_airports)
 
-    # Return destination
     if allow_different_return_airport:
         conditions_ret.append(f"r.dest_airport IN ({placeholders_orig})")
         params_ret.extend(origin_airports)
-    # else: handled via JOIN condition (o.orig_airport = r.dest_airport)
 
-    # Direct only
     if direct_only:
         conditions_out.append("o.stops = 0")
         conditions_ret.append("r.stops = 0")
+    elif max_stops is not None:
+        conditions_out.append("o.stops <= ?")
+        params_out.append(int(max_stops))
+        conditions_ret.append("r.stops <= ?")
+        params_ret.append(int(max_stops))
 
-    # Query hash filters
+    if max_leg_duration_min is not None and max_leg_duration_min > 0:
+        conditions_out.append("(o.duration_min IS NULL OR o.duration_min <= ?)")
+        params_out.append(int(max_leg_duration_min))
+        conditions_ret.append("(r.duration_min IS NULL OR r.duration_min <= ?)")
+        params_ret.append(int(max_leg_duration_min))
+
     if query_hashes_outbound:
         ph = ",".join("?" for _ in query_hashes_outbound)
         conditions_out.append(f"o.query_hash IN ({ph})")
@@ -128,19 +150,29 @@ def match_roundtrips(
         conditions_ret.append(f"r.query_hash IN ({ph})")
         params_ret.extend(query_hashes_inbound)
 
-    # Destination airports filter in SQL (applied before LIMIT)
     if dest_airports:
         ph_dest = ",".join("?" for _ in dest_airports)
         conditions_out.append(f"o.dest_airport IN ({ph_dest})")
         params_out.extend(dest_airports)
 
-        # Expand return leg origins with metro siblings
-        ret_allowed = expand_with_metro_siblings(dest_airports)
+        ret_allowed = (
+            expand_with_metro_siblings(dest_airports, excluded_airports=excluded_set)
+            if expand_metro
+            else list(dest_airports)
+        )
+        if not ret_allowed:
+            return []
         ph_ret = ",".join("?" for _ in ret_allowed)
         conditions_ret.append(f"r.orig_airport IN ({ph_ret})")
         params_ret.extend(ret_allowed)
+    elif excluded_set:
+        excl_list = sorted(excluded_set)
+        ph_ex = ",".join("?" for _ in excl_list)
+        conditions_out.append(f"o.dest_airport NOT IN ({ph_ex})")
+        params_out.extend(excl_list)
+        conditions_ret.append(f"r.orig_airport NOT IN ({ph_ex})")
+        params_ret.extend(excl_list)
 
-    # Date range filters in SQL (applied before LIMIT)
     if out_date_from:
         conditions_out.append("o.flight_date >= ?")
         params_out.append(out_date_from)
@@ -154,8 +186,13 @@ def match_roundtrips(
         conditions_ret.append("r.flight_date <= ?")
         params_ret.append(ret_date_to)
 
-    # Weekday filters in SQL (applied before LIMIT 5000 so weekend combos are never truncated)
-    # SQLite strftime('%w') returns 0=Sun..6=Sat; Python weekday() is 0=Mon..6=Sun -> (py_wd + 1) % 7
+    if ttl_hours is not None and ttl_hours > 0:
+        cutoff_iso = (datetime.now(timezone.utc) - timedelta(hours=float(ttl_hours))).isoformat()
+        conditions_out.append("o.fetched_at >= ?")
+        params_out.append(cutoff_iso)
+        conditions_ret.append("r.fetched_at >= ?")
+        params_ret.append(cutoff_iso)
+
     if allowed_out_py is not None and len(allowed_out_py) < 7:
         sqlite_out_wds = sorted((wd + 1) % 7 for wd in allowed_out_py)
         ph_owd = ",".join("?" for _ in sqlite_out_wds)
@@ -168,14 +205,12 @@ def match_roundtrips(
         conditions_ret.append(f"CAST(strftime('%w', r.flight_date) AS INTEGER) IN ({ph_rwd})")
         params_ret.extend(sqlite_ret_wds)
 
-    # Mock mode filter in SQL (applied before LIMIT)
     if is_mock is not None:
         conditions_out.append("o.is_mock = ?")
         params_out.append(1 if is_mock else 0)
         conditions_ret.append("r.is_mock = ?")
         params_ret.append(1 if is_mock else 0)
 
-    # Extra joint SQL filters (max price & airlines, applied before LIMIT)
     extra_sql_conds: list[str] = []
     extra_sql_params: list = []
     if max_price_eur is not None:
@@ -192,12 +227,10 @@ def match_roundtrips(
                 extra_sql_params.extend([like_pat, like_pat])
             extra_sql_conds.append(f"AND ({' OR '.join(al_sub)})")
 
-    # Combine params strictly in the order of SQL placeholders:
-    # 1. conditions_out params, 2. conditions_ret params, 3. min_nights, 4. max_nights, 5. extra_sql_params
     params = params_out + params_ret + [min_nights, max_nights] + extra_sql_params
 
     origin_join = (
-        ""  # flexible: already filtered in WHERE
+        ""
         if allow_different_return_airport
         else "AND o.orig_airport = r.dest_airport"
     )
@@ -215,6 +248,7 @@ def match_roundtrips(
             o.airline                                      AS out_airline,
             o.flight_no                                    AS out_flight_no,
             o.stops                                        AS out_stops,
+            o.duration_min                                 AS out_duration_min,
             o.dest_metro_group                             AS out_dest_metro,
             r.orig_airport                                 AS ret_orig,
             r.dest_airport                                 AS ret_dest,
@@ -224,6 +258,7 @@ def match_roundtrips(
             r.airline                                      AS ret_airline,
             r.flight_no                                    AS ret_flight_no,
             r.stops                                        AS ret_stops,
+            r.duration_min                                 AS ret_duration_min,
             r.orig_metro_group                             AS ret_orig_metro,
             CAST(ROUND(julianday(r.flight_date) - julianday(o.flight_date)) AS INTEGER) AS nights,
             o.is_mock OR r.is_mock                         AS is_mock,
@@ -250,7 +285,6 @@ def match_roundtrips(
     columns = [desc[0] for desc in cur.description]
     rows = [dict(zip(columns, row)) for row in cur.fetchall()]
 
-    # Post-SQL safeguard filters for weekdays & airlines
     if allowed_out_py is not None:
         valid_rows = []
         for r in rows:
@@ -273,7 +307,6 @@ def match_roundtrips(
                 valid_rows.append(r)
         rows = valid_rows
 
-    # Post-SQL filters: Airlines
     if airlines_filter:
         lower_filters = [a.lower() for a in airlines_filter]
         rows = [
@@ -286,8 +319,22 @@ def match_roundtrips(
             )
         ]
 
-    # Deduplicate by route/flight signature (keep cheapest record) and take top 500
-    seen: dict[tuple, dict] = {}
+    # Populate missing duration estimates and total_duration_min
+    for r in rows:
+        out_dur = r.get("out_duration_min")
+        ret_dur = r.get("ret_duration_min")
+        out_dur_i = int(out_dur) if isinstance(out_dur, (int, float)) and out_dur > 0 else _infer_hhmm_duration_min(r.get("out_dep_time"), r.get("out_arr_time"))
+        ret_dur_i = int(ret_dur) if isinstance(ret_dur, (int, float)) and ret_dur > 0 else _infer_hhmm_duration_min(r.get("ret_dep_time"), r.get("ret_arr_time"))
+        r["out_duration_min"] = out_dur_i
+        r["ret_duration_min"] = ret_dur_i
+        r["total_duration_min"] = (
+            (out_dur_i + ret_dur_i)
+            if (out_dur_i is not None and ret_dur_i is not None)
+            else None
+        )
+
+    # Freshness-aware deduplication by route/flight signature
+    seen: dict[tuple, tuple[datetime | None, dict]] = {}
     for r in rows:
         key = (
             r["out_orig"], r["out_dest"], r["out_date"],
@@ -295,8 +342,22 @@ def match_roundtrips(
             r["ret_orig"], r["ret_dest"], r["ret_date"],
             r.get("ret_dep_time", ""), r.get("ret_flight_no", ""),
         )
-        if key not in seen or r["total_eur"] < seen[key]["total_eur"]:
-            seen[key] = r
-    rows = sorted(seen.values(), key=lambda x: x["total_eur"])[:500]
+        dts = [dt for dt in (_parse_utc(r.get("out_fetched_at")), _parse_utc(r.get("ret_fetched_at"))) if dt is not None]
+        combo_dt = min(dts) if dts else None
+        if key not in seen:
+            seen[key] = (combo_dt, r)
+        else:
+            prev_dt, prev_r = seen[key]
+            same_prov = (
+                r.get("out_provider") == prev_r.get("out_provider")
+                and r.get("ret_provider") == prev_r.get("ret_provider")
+            )
+            if same_prov and combo_dt and prev_dt and abs((combo_dt - prev_dt).total_seconds()) > 2.0:
+                if combo_dt > prev_dt:
+                    seen[key] = (combo_dt, r)
+            else:
+                if r["total_eur"] < prev_r["total_eur"]:
+                    seen[key] = (combo_dt, r)
 
-    return rows
+    deduped = sorted((pair[1] for pair in seen.values()), key=lambda x: x["total_eur"])[:500]
+    return deduped

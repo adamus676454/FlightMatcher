@@ -2,11 +2,11 @@
 engine/safety.py – FlightMatcher Backend Circuit Breaker & API-budget guard.
 
 Rules enforced:
-  1. HARD_MAX_CALLS_PER_SEARCH = 12  (UI can lower, never raise)
+  1. HARD_MAX_CALLS_PER_SEARCH = 50  (UI can lower, never raise; default UI setting = 12)
   2. max_retries = 0  (no automatic retries on HTTP errors)
   3. Pre-flight /account check for SerpApi remaining quota
   4. Concurrent-search lock via st.session_state (checked at call-site in app.py)
-  5. MOCK_MODE defaults to True – zero real HTTP requests while developing
+  5. MOCK_MODE defaults to True – zero real HTTP requests while running offline tests
 """
 
 from __future__ import annotations
@@ -19,11 +19,12 @@ import requests as _requests  # only used when MOCK_MODE is False
 # ---------------------------------------------------------------------------
 # Hard limits (cannot be overridden by the UI)
 # ---------------------------------------------------------------------------
-HARD_MAX_CALLS_PER_SEARCH = 12
+HARD_MAX_CALLS_PER_SEARCH = 50
+DEFAULT_MAX_CALLS_PER_SEARCH = 12
 MAX_RETRIES = 0  # never retry
 
 # ---------------------------------------------------------------------------
-# Default mode – ALWAYS starts as True
+# Default mode – ALWAYS starts as True at module level for offline test safety
 # ---------------------------------------------------------------------------
 MOCK_MODE = True
 
@@ -83,21 +84,7 @@ def calculate_search_cost(
     api_key: str | None = None,
     user_max_calls: int = HARD_MAX_CALLS_PER_SEARCH,
 ) -> BudgetReport:
-    """Compute exactly how many HTTP calls are needed and whether we can afford them.
-
-    Parameters
-    ----------
-    total_queries : int
-        Total number of query permutations (origin×dest chunks × date combos).
-    cached_queries : int
-        How many of those are already satisfied by SQLite cache.
-    provider : str
-        'serpapi_gf', 'kiwi_mcp', or 'mock'.
-    api_key : str | None
-        SerpApi key (needed only for serpapi_* providers).
-    user_max_calls : int
-        User-chosen cap from UI slider (1..5).
-    """
+    """Compute exactly how many HTTP calls are needed and whether we can afford them."""
     report = BudgetReport()
     report.cached_queries = cached_queries
 
@@ -155,7 +142,7 @@ def calculate_search_cost(
 
     # ---- Kiwi MCP – no quota, but still honour hard max ----
     if provider == "kiwi_mcp":
-        report.details.append("Kiwi MCP: brak limitu zapytań (darmowy endpoint).")
+        report.details.append("Kiwi MCP: brak limitu zapytań (darmowy endpoint, uwaga na rate-limit IP przy dużej liczbie zapytań).")
 
     # ---- Mock ----
     if provider == "mock":

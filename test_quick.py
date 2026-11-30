@@ -17,6 +17,7 @@ Tests:
   12. Set-Inclusion & Range Coverage Cache Optimization
   13. Exact Matcher dest_airports, EN/PL Weekdays & Static Verification
   14. Deep Bug Hunt & Edge-Case Audit Regressions (incl. headless Streamlit AppTest)
+  15. Architecture Upgrade Regressions (50-call cap, 3-8 airport regions, custom CSV, durations, ghost-free history, cache superseding/TTL, Price Watch snapshots & removed-airport strictness)
 """
 
 import json
@@ -1131,7 +1132,7 @@ try:
         "WEEKDAY_INDEX_MAP": engine.matcher.WEEKDAY_INDEX_MAP,
         "_COMBINED_COLS": [
             "Total EUR", "Out EUR", "Ret EUR", "Outbound", "Out Date", "Out Airline",
-            "Return", "Ret Date", "Ret Airline", "Nights", "Stops", "Source", "Age",
+            "Return", "Ret Date", "Ret Airline", "Nights", "Stops", "Duration", "Source", "Age",
         ],
     }
     _sel_nodes = [
@@ -1300,6 +1301,501 @@ try:
 finally:
     logging.disable(logging.NOTSET)
 print("  14.6 Streamlit AppTest UI state (EN<->PL, Region<->Metro GC recovery, 3-tab sync, SQL/filters): OK")
+
+# ===== 15. Architecture Upgrade Regressions (All 8 Areas) =====
+print("\n=== 15. Architecture Upgrade Regressions ===")
+
+# 15.1 Safety cap = 50 & preserved module-level invariants
+assert engine.safety.HARD_MAX_CALLS_PER_SEARCH == 50, f"Expected HARD_MAX_CALLS_PER_SEARCH == 50, got {engine.safety.HARD_MAX_CALLS_PER_SEARCH}"
+assert engine.safety.MAX_RETRIES == 0
+assert engine.safety.MOCK_MODE is True
+rep_50 = engine.safety.calculate_search_cost(total_queries=50, cached_queries=0, provider="mock", user_max_calls=50)
+assert rep_50.blocked is False and rep_50.http_queries_needed == 50
+rep_51 = engine.safety.calculate_search_cost(total_queries=51, cached_queries=0, provider="mock", user_max_calls=50)
+assert rep_51.blocked is True
+print("  15.1 Safety cap = 50, MAX_RETRIES = 0 & MOCK_MODE = True invariants: OK")
+
+# 15.2 Compact 3-8 airport destination regions, new UK/Ireland/Nordic LCC airports & Custom CSV isolation
+assert len(config.DESTINATION_REGIONS) >= 35
+for reg_name, reg_codes in config.DESTINATION_REGIONS.items():
+    assert 3 <= len(reg_codes) <= 8, f"Region {reg_name} has {len(reg_codes)} airports (must be 3..8): {reg_codes}"
+
+all_dest_codes = {c for codes in config.DESTINATION_REGIONS.values() for c in codes}
+for req_lcc in ("SVG", "GLA", "PIK", "ABZ", "SNN", "BGO", "TRD", "ORK", "BFS", "EDI", "MAN", "LPL", "BRS", "BHX", "GOT", "MMX"):
+    assert req_lcc in config.AIRPORT_CITY_NAMES, f"Missing {req_lcc} in AIRPORT_CITY_NAMES"
+    assert req_lcc in config.AIRPORT_COUNTRIES, f"Missing {req_lcc} in AIRPORT_COUNTRIES"
+    assert req_lcc in all_dest_codes, f"Missing {req_lcc} in DESTINATION_REGIONS"
+
+assert config.get_metro_group("GLA") == "GLASGOW" and config.get_metro_group("PIK") == "GLASGOW"
+assert config.normalize_iata_code("Stavanger") == "SVG"
+assert config.normalize_iata_code("Gothenburg") == "GOT"
+assert config.normalize_iata_code("Goteborg") == "GOT"
+
+# Custom CSV: searchable manually by IATA/city/country WITHOUT modifying DESTINATION_REGIONS
+_tmp_csv = os.path.join(_test_tmp_dir, "custom_test_airports.csv")
+with open(_tmp_csv, "w", encoding="utf-8") as _cf:
+    _cf.write("# Custom test CSV\niata,city_en,city_pl,country_code\nQZX,Testville,Testowo,JP\n")
+try:
+    loaded_csv_cnt = config.load_custom_airports_csv(_tmp_csv)
+    assert loaded_csv_cnt == 1
+    assert config.normalize_iata_code("QZX") == "QZX"
+    assert config.normalize_iata_code("Testville") == "QZX"
+    assert config.normalize_iata_code("Testowo") == "QZX"
+    assert config.get_country_name("QZX", "EN") == "Japan"
+    assert config.get_country_name("QZX", "PL") == "Japonia"
+    assert all("QZX" not in codes for codes in config.DESTINATION_REGIONS.values()), \
+        "Custom CSV airport MUST NOT bloat DESTINATION_REGIONS presets!"
+finally:
+    config.load_custom_airports_csv()  # restore default CSV state
+assert "QZX" not in config.AIRPORT_CITY_NAMES
+print("  15.2 Compact 3-8 airport regions, SVG/GLA/PIK/ABZ/SNN LCC airports & custom CSV isolation: OK")
+
+# 15.3 Duration propagation end-to-end (Kiwi MCP, SerpApi, Matcher & UI filters)
+assert parsed_kiwi[0]["outbound_duration_min"] == 110
+assert parsed_kiwi[0]["return_duration_min"] == 110
+assert parsed_kiwi[0]["duration_min"] == 220
+
+_orig_db_15 = engine.db.DB_PATH
+engine.db.DB_PATH = os.path.join(_test_tmp_dir, "test_suite15.db")
+try:
+    import time as _time
+    conn_15 = engine.db.get_connection()
+    # Second connection to same DB_PATH must hit _INITIALIZED_DBS fast-path (< 5ms)
+    _t0 = _time.perf_counter()
+    conn_15_fast = engine.db.get_connection()
+    _elapsed_ms = (_time.perf_counter() - _t0) * 1000.0
+    conn_15_fast.close()
+    assert os.path.abspath(engine.db.DB_PATH) in engine.db._INITIALIZED_DBS
+    assert _elapsed_ms < 50.0, f"Expected fast reconnect, took {_elapsed_ms:.2f}ms"
+
+    engine.db.store_flights(
+        conn_15, "serpapi_gf", {"departure_id": "KRK", "arrival_id": "SVG,GLA", "outbound_date": "2027-07-02", "type": 2},
+        [
+            {"orig_airport": "KRK", "dest_airport": "SVG", "flight_date": "2027-07-02", "departure_time": "07:00", "arrival_time": "09:10", "airline": "Wizz Air", "flight_no": "W6 1", "price_eur": 29.0, "stops": 0, "duration_min": 130, "direction": "outbound"},
+            {"orig_airport": "KRK", "dest_airport": "GLA", "flight_date": "2027-07-02", "departure_time": "10:00", "arrival_time": "16:30", "airline": "Lufthansa", "flight_no": "LH 2", "price_eur": 85.0, "stops": 1, "duration_min": 390, "direction": "outbound"},
+        ],
+        is_mock=False,
+    )
+    engine.db.store_flights(
+        conn_15, "serpapi_gf", {"departure_id": "SVG,PIK", "arrival_id": "KRK", "outbound_date": "2027-07-06", "type": 2},
+        [
+            {"orig_airport": "SVG", "dest_airport": "KRK", "flight_date": "2027-07-06", "departure_time": "09:45", "arrival_time": "11:50", "airline": "Wizz Air", "flight_no": "W6 2", "price_eur": 31.0, "stops": 0, "duration_min": 125, "direction": "inbound"},
+            {"orig_airport": "PIK", "dest_airport": "KRK", "flight_date": "2027-07-06", "departure_time": "18:00", "arrival_time": "20:40", "airline": "Ryanair", "flight_no": "FR 9", "price_eur": 35.0, "stops": 0, "duration_min": 160, "direction": "inbound"},
+        ],
+        is_mock=False,
+    )
+
+    m_all = engine.matcher.match_roundtrips(conn_15, origin_airports=["KRK"], dest_airports=["SVG", "GLA"], min_nights=2, max_nights=7, is_mock=False, expand_metro=True)
+    assert len(m_all) == 2  # KRK->SVG/SVG->KRK (130+125=255m) and KRK->GLA/PIK->KRK (390+160=550m)
+    assert m_all[0]["out_duration_min"] == 130 and m_all[0]["ret_duration_min"] == 125 and m_all[0]["total_duration_min"] == 255
+
+    # Max leg duration & max stops filters in matcher
+    m_fast = engine.matcher.match_roundtrips(conn_15, origin_airports=["KRK"], dest_airports=["SVG", "GLA"], min_nights=2, max_nights=7, is_mock=False, max_leg_duration_min=180)
+    assert len(m_fast) == 1 and m_fast[0]["out_dest"] == "SVG"
+    m_zero_stops = engine.matcher.match_roundtrips(conn_15, origin_airports=["KRK"], dest_airports=["SVG", "GLA"], min_nights=2, max_nights=7, is_mock=False, max_stops=0)
+    assert len(m_zero_stops) == 1 and m_zero_stops[0]["out_dest"] == "SVG"
+    print("  15.3 Duration propagation (Kiwi/SerpApi/Matcher), max_stops & max_leg_duration_min: OK")
+
+    # 15.4 Zero Ghost Duplicate Search History & No Resurrection After Delete
+    user_prof = {
+        "origin_groups": ["PL_SOUTH"], "origins": ["KRK"],
+        "dest_source": "region", "dest_groups": ["NORWAY_WEST_FJORDS"], "dests": ["SVG"],
+        "dep_from": "2027-07-02", "dep_to": "2027-07-02",
+        "ret_from": "2027-07-06", "ret_to": "2027-07-06",
+        "nmin": 4, "nmax": 4, "out_weekdays": ["Pt"], "ret_weekdays": ["Wt"], "direct_only": True,
+    }
+    real_sid = engine.db.save_search_profile(conn_15, "exact", user_prof, is_favorite=False)
+    # Reconnect multiple times + even invoke backfill explicitly -> must NEVER fabricate a 2nd ghost entry!
+    c_re1 = engine.db.get_connection()
+    c_re1.close()
+    assert engine.db.backfill_saved_searches_from_cache(conn_15) == 0, "Backfill must not fabricate ghost duplicate alongside real search!"
+    hist_rows = engine.db.get_saved_searches(conn_15)
+    assert len(hist_rows) == 1 and hist_rows[0]["id"] == real_sid
+
+    # Deleting the search entry must NEVER resurrect it on subsequent get_connection() calls
+    engine.db.delete_saved_search(conn_15, real_sid)
+    c_re2 = engine.db.get_connection()
+    assert engine.db.get_saved_searches(c_re2) == [], "Deleted history entry must NEVER resurrect!"
+    c_re2.close()
+    print("  15.4 Zero ghost duplicate history entries & permanent deletion without resurrection: OK")
+
+    # 15.5 Strict destination filtering when an airport is removed (metro sibling exclusion)
+    assert config.expand_with_metro_siblings(["FCO"], excluded_airports=["CIA"]) == ["FCO"]
+    assert config.expand_with_metro_siblings(["GLA", "PIK"], excluded_airports=["PIK"]) == ["GLA"]
+    # GLA->PIK open-jaw must NOT appear when expand_metro=False OR when PIK is explicitly excluded
+    m_no_metro = engine.matcher.match_roundtrips(
+        conn_15, origin_airports=["KRK"], dest_airports=["SVG", "GLA"],
+        min_nights=2, max_nights=7, is_mock=False, expand_metro=False,
+    )
+    assert all(r["out_dest"] != "PIK" and r["ret_orig"] != "PIK" for r in m_no_metro)
+    assert len(m_no_metro) == 1 and m_no_metro[0]["out_dest"] == "SVG"
+
+    m_excl_pik = engine.matcher.match_roundtrips(
+        conn_15, origin_airports=["KRK"], dest_airports=["SVG", "GLA"],
+        min_nights=2, max_nights=7, is_mock=False, expand_metro=True, excluded_dest_airports=["PIK"],
+    )
+    assert all(r["out_dest"] != "PIK" and r["ret_orig"] != "PIK" for r in m_excl_pik)
+    assert len(m_excl_pik) == 1 and m_excl_pik[0]["out_dest"] == "SVG"
+    print("  15.5 Strict destination filtering on removed sibling airports & expand_metro=False: OK")
+
+    # 15.6 Ephemeral cache route-date superseding, TTL enforcement & Price Watch Snapshots
+    # Old chunk hash stored KRK->BGY at 22 EUR; new chunk hash updates KRK->BGY on same date to 64 EUR -> 22 EUR must be superseded!
+    engine.db.store_flights(
+        conn_15, "serpapi_gf",
+        {"departure_id": "KRK,KTW", "arrival_id": "BGY,FCO", "outbound_date": "2027-08-10", "type": 2},
+        [{"orig_airport": "KRK", "dest_airport": "BGY", "flight_date": "2027-08-10", "departure_time": "06:30", "arrival_time": "08:20", "airline": "Ryanair", "flight_no": "FR 55", "price_eur": 22.0, "stops": 0, "duration_min": 110, "direction": "outbound"}],
+        is_mock=False,
+    )
+    engine.db.store_flights(
+        conn_15, "serpapi_gf",
+        {"departure_id": "KRK", "arrival_id": "BGY", "outbound_date": "2027-08-10", "type": 2},
+        [{"orig_airport": "KRK", "dest_airport": "BGY", "flight_date": "2027-08-10", "departure_time": "06:30", "arrival_time": "08:20", "airline": "Ryanair", "flight_no": "FR 55", "price_eur": 64.0, "stops": 0, "duration_min": 110, "direction": "outbound"}],
+        is_mock=False,
+    )
+    fresh_bgy = engine.db.query_flights_by_criteria(conn_15, origins=["KRK"], dests=["BGY"], direction="outbound", date_from="2027-08-10", date_to="2027-08-10", is_mock=False, ttl_hours=72)
+    assert len(fresh_bgy) == 1 and fresh_bgy[0]["price_eur"] == 64.0, f"Stale 22 EUR offer leaked! Got: {fresh_bgy}"
+
+    # Backdate fetched_at beyond TTL (100h ago) -> ttl_hours=72 must exclude it
+    stale_ts = (datetime.now(__import__("datetime").timezone.utc) - timedelta(hours=100)).isoformat()
+    conn_15.execute("UPDATE flights SET fetched_at = ? WHERE orig_airport = 'KRK' AND dest_airport = 'BGY' AND flight_date = '2027-08-10'", (stale_ts,))
+    conn_15.commit()
+    assert engine.db.query_flights_by_criteria(conn_15, origins=["KRK"], dests=["BGY"], direction="outbound", date_from="2027-08-10", date_to="2027-08-10", is_mock=False, ttl_hours=72) == []
+
+    # Saved Result Snapshots / Price Watch (isolated from clear_cache + accurate delta computation)
+    baseline_rows = [
+        {"Total EUR": 80.0, "Out EUR": 40.0, "Ret EUR": 40.0, "Outbound": "KRK->SVG", "Out Date": "2027-07-02 07:00-09:10", "Out Airline": "Wizz Air W6 1", "Return": "SVG->KRK", "Ret Date": "2027-07-06 09:45-11:50", "Ret Airline": "Wizz Air W6 2", "Nights": 4, "Stops": "0+0", "Duration": "2h 10m + 2h 05m (4h 15m)", "Source": "SerpApi [Matcher]"},
+        {"Total EUR": 100.0, "Out EUR": 50.0, "Ret EUR": 50.0, "Outbound": "KRK->ABZ", "Out Date": "2027-07-02 12:00-14:30", "Out Airline": "Ryanair FR 7", "Return": "ABZ->KRK", "Ret Date": "2027-07-06 15:00-17:30", "Ret Airline": "Ryanair FR 8", "Nights": 4, "Stops": "0+0", "Duration": "2h 30m + 2h 30m (5h 00m)", "Source": "SerpApi [Matcher]"},
+    ]
+    snap_id = engine.db.save_result_snapshot(conn_15, name="Friday Baseline", tab_source="exact", rows=baseline_rows, origins=["KRK"], dests=["SVG", "ABZ"])
+    engine.db.clear_cache(conn_15)  # Must NOT delete saved_snapshots!
+    snaps = engine.db.list_result_snapshots(conn_15)
+    assert len(snaps) == 1 and snaps[0]["id"] == snap_id and snaps[0]["min_price"] == 80.0
+    saved_snap_items = engine.db.get_snapshot_items(conn_15, snap_id)
+    assert len(saved_snap_items) == 2
+
+    newer_rows = [
+        {**baseline_rows[0], "Total EUR": 65.0},   # 15 EUR cheaper (-15.00)
+        {**baseline_rows[1], "Total EUR": 122.0},  # 22 EUR more expensive (+22.00)
+        {"Total EUR": 90.0, "Outbound": "KRK->SNN", "Out Date": "2027-07-03 08:00", "Out Airline": "Ryanair FR 3", "Return": "SNN->KRK", "Ret Date": "2027-07-07 11:00", "Ret Airline": "Ryanair FR 4", "Nights": 4, "Stops": "0+0", "Duration": "2h 55m + 2h 50m (5h 45m)", "Source": "Kiwi"},
+    ]
+    deltas = engine.db.compare_with_snapshot(newer_rows, saved_snap_items, lang="EN")
+    assert deltas[0]["Prev EUR"] == 80.0 and deltas[0]["Delta EUR"] == -15.0 and "€-15.00" in deltas[0]["Price Watch"] and "cheaper" in deltas[0]["Price Watch"]
+    assert deltas[1]["Prev EUR"] == 100.0 and deltas[1]["Delta EUR"] == 22.0 and "€+22.00" in deltas[1]["Price Watch"] and "more expensive" in deltas[1]["Price Watch"]
+    assert deltas[2]["Prev EUR"] is None and deltas[2]["Delta EUR"] is None and deltas[2]["Price Watch"] == "NEW"
+
+    engine.db.delete_result_snapshot(conn_15, snap_id)
+    assert engine.db.list_result_snapshots(conn_15) == []
+    conn_15.close()
+    print("  15.6 Cache route-date superseding, TTL filtering & Price Watch snapshot deltas: OK")
+finally:
+    engine.db.DB_PATH = _orig_db_15
+
+# 15.7 Headless AppTest verification of 1-airport chunk counter, Kiwi VERY RISKY warning & live destination removal
+logging.disable(logging.WARNING)
+try:
+    from streamlit.testing.v1 import AppTest
+    _orig_db_ui2 = engine.db.DB_PATH
+    engine.db.DB_PATH = os.path.join(_test_tmp_dir, "test_ui_suite15.db")
+    try:
+        at2 = AppTest.from_file("app.py", default_timeout=30)
+        at2.run()
+        assert not at2.exception
+        assert at2.session_state["ec_metro_expand"] is False
+
+        # Selecting 1 destination airport (FCO, which has metro sibling CIA) must display "1 airports", NEVER "2 airports"!
+        at2.multiselect(key="ec_orig_airports_ms").set_value(["KRK"]).run()
+        at2.multiselect(key="ec_dreg_airports_ms").set_value(["FCO"]).run()
+        assert any("1 airports → 1 chunk(s)" in c.value for c in at2.caption), \
+            f"Expected '1 airports → 1 chunk(s)' caption, got {[c.value for c in at2.caption]}"
+
+        # High HTTP cap (>= 20) triggers VERY RISKY Kiwi MCP warning
+        at2.sidebar.select_slider(key="sidebar_max_http_calls").set_value(25).run()
+        assert any("VERY RISKY" in w.value for w in at2.warning), "Expected VERY RISKY Kiwi MCP warning at 25 calls"
+
+        # Removing an airport from destination multiselect immediately removes its flights from displayed results
+        at2.toggle(key="mock_toggle_main").set_value(True).run()
+        at2.multiselect(key="cb_dreg_airports_ms").set_value(["BGY", "FCO"]).run()
+        at2.button(key="cb_ex").click().run()
+        assert not at2.exception
+        assert len(at2.session_state["combined_results"]) > 0
+        # Now remove FCO leaving only BGY -> displayed Combined dataframe must contain ZERO FCO rows!
+        at2.multiselect(key="cb_dreg_airports_ms").set_value(["BGY"]).run()
+        assert not at2.exception
+        rendered_dfs = [d.value for d in at2.dataframe if "Outbound" in d.value.columns]
+        assert rendered_dfs, "Expected rendered Combined results dataframe"
+        for rdf in rendered_dfs:
+            assert not rdf["Outbound"].astype(str).str.contains("FCO").any(), "Removed airport FCO still visible in Outbound!"
+            assert not rdf["Return"].astype(str).str.contains("FCO").any(), "Removed airport FCO still visible in Return!"
+    finally:
+        engine.db.DB_PATH = _orig_db_ui2
+finally:
+    logging.disable(logging.NOTSET)
+print("  15.7 AppTest UI: 1-airport exact counter, 25-call VERY RISKY warning & instant removed-airport filtering: OK")
+
+# ===== 16. History Stepping PMO Leak Fix, Group-By Analytics & Separated Favorites/History =====
+print("\n=== 16. History Stepping Leak Fix, Group-By Analytics & Separated Favorites/History ===")
+
+# 16.1 Separated Favorites vs Search History CRUD (individual delete, promote, clear_search_history)
+_orig_db_16 = engine.db.DB_PATH
+engine.db.DB_PATH = os.path.join(_test_tmp_dir, "test_suite16_db.db")
+try:
+    conn_16 = engine.db.get_connection()
+    h1_id = engine.db.save_search_profile(
+        conn_16, "exact",
+        {"origins": ["KRK"], "dests": ["CTA", "PMO"], "dep_from": "2027-06-01", "dep_to": "2027-06-05", "nmin": 3, "nmax": 6},
+        is_favorite=False,
+    )
+    h2_id = engine.db.save_search_profile(
+        conn_16, "kiwi",
+        {"origins": ["KRK"], "dests": ["BGY"], "dep_from": "2027-06-10", "dep_to": "2027-06-15", "nmin": 3, "nmax": 6},
+        is_favorite=False,
+    )
+    h3_id = engine.db.save_search_profile(
+        conn_16, "combined",
+        {"origins": ["KTW"], "dests": ["SVG"], "dep_from": "2027-07-01", "dep_to": "2027-07-05", "nmin": 3, "nmax": 6},
+        is_favorite=False,
+    )
+    f1_id = engine.db.save_search_profile(
+        conn_16, "exact",
+        {"origins": ["KRK", "KTW"], "dests": ["LIS", "OPO"], "dep_from": "2027-08-01", "dep_to": "2027-08-10", "nmin": 4, "nmax": 8},
+        name="Portugal Trip",
+        is_favorite=True,
+    )
+
+    assert len(engine.db.get_favorite_searches(conn_16)) == 1
+    assert len(engine.db.get_search_history(conn_16)) == 3
+    assert engine.db.get_favorite_searches(conn_16)[0]["id"] == f1_id
+
+    # Guarded delete helpers must not cross-delete the wrong type
+    assert engine.db.delete_history_search(conn_16, f1_id) is False
+    assert engine.db.delete_favorite_search(conn_16, h1_id) is False
+
+    # Delete 1 history item
+    assert engine.db.delete_history_search(conn_16, h2_id) is True
+    assert [r["id"] for r in engine.db.get_search_history(conn_16)] == [h3_id, h1_id]
+
+    # Promote history item h3_id to a named ★ Favorite
+    assert engine.db.promote_history_to_favorite(conn_16, h3_id, custom_name="Norway Fjords ★") is True
+    favs_after_prom = engine.db.get_favorite_searches(conn_16)
+    assert len(favs_after_prom) == 2
+    assert any(r["id"] == h3_id and r["name"] == "Norway Fjords ★" and r["is_favorite"] == 1 for r in favs_after_prom)
+    assert [r["id"] for r in engine.db.get_search_history(conn_16)] == [h1_id]
+
+    # Clear all remaining history -> wipes h1_id while keeping both ★ Favorites intact
+    cleared_cnt = engine.db.clear_search_history(conn_16)
+    assert cleared_cnt == 1
+    assert engine.db.get_search_history(conn_16) == []
+    assert len(engine.db.get_favorite_searches(conn_16)) == 2
+
+    # Delete 1 favorite individually
+    assert engine.db.delete_favorite_search(conn_16, f1_id) is True
+    assert [r["id"] for r in engine.db.get_favorite_searches(conn_16)] == [h3_id]
+    conn_16.close()
+finally:
+    engine.db.DB_PATH = _orig_db_16
+print("  16.1 Separated Favorites vs History CRUD (delete, promote, clear_search_history): OK")
+
+# 16.2 Group-By / Cheapest Per Destination ('dest_iata', 'dest_metro', 'dest_date') + Price Watch preservation
+_grp_fn_node = next(
+    (n for n in _app_tree.body if isinstance(n, ast.FunctionDef) and n.name == "_group_results_df"),
+    None,
+)
+# Re-parse fresh app.py AST since app.py was updated with _group_results_df
+with open("app.py", encoding="utf-8") as _f16:
+    _app_tree_16 = ast.parse(_f16.read(), filename="app.py")
+_grp_fn_node = next(
+    (n for n in _app_tree_16.body if isinstance(n, ast.FunctionDef) and n.name == "_group_results_df"),
+    None,
+)
+assert _grp_fn_node is not None, "_group_results_df missing from app.py"
+_grp_ns = {
+    "pd": pd,
+    "re": re,
+    "get_city_name": config.get_city_name,
+    "CITY_PL_TO_EN": config.CITY_PL_TO_EN,
+    "get_metro_group": config.get_metro_group,
+}
+exec(compile(ast.Module(body=[_grp_fn_node], type_ignores=[]), "app.py", "exec"), _grp_ns)
+_group_results_df = _grp_ns["_group_results_df"]
+
+_multi_df = pd.DataFrame([
+    {"Total EUR": 90.0, "Prev EUR": 95.0, "Delta EUR": -5.0, "Price Watch": "€-5.00 (cheaper)", "Outbound": "KRK->BGY", "Out Date": "2027-06-04 18:00-19:50", "Return": "BGY->KRK", "Ret Date": "2027-06-07 20:00-21:50", "Nights": 3, "Stops": "0+1"},
+    {"Total EUR": 34.0, "Prev EUR": 49.0, "Delta EUR": -15.0, "Price Watch": "€-15.00 (cheaper)", "Outbound": "KRK->BGY", "Out Date": "2027-06-04 06:30-08:20", "Return": "BGY->KRK", "Ret Date": "2027-06-07 09:00-10:50", "Nights": 3, "Stops": "0+0"},
+    {"Total EUR": 55.0, "Prev EUR": 55.0, "Delta EUR": 0.0, "Price Watch": "€0.00 (unchanged)", "Outbound": "KRK->BGY", "Out Date": "2027-06-05 08:00-09:50", "Return": "BGY->KRK", "Ret Date": "2027-06-08 10:00-11:50", "Nights": 3, "Stops": "0+0"},
+    {"Total EUR": 48.0, "Prev EUR": None, "Delta EUR": None, "Price Watch": "NEW", "Outbound": "KRK->MXP", "Out Date": "2027-06-04 11:00-12:55", "Return": "MXP->KRK", "Ret Date": "2027-06-07 14:00-15:55", "Nights": 3, "Stops": "0+0"},
+    {"Total EUR": 70.0, "Prev EUR": 60.0, "Delta EUR": 10.0, "Price Watch": "€+10.00 (more expensive)", "Outbound": "KRK->MXP", "Out Date": "2027-06-05 11:00-12:55", "Return": "MXP->KRK", "Ret Date": "2027-06-08 14:00-15:55", "Nights": 3, "Stops": "0+0"},
+    {"Total EUR": 41.0, "Prev EUR": 50.0, "Delta EUR": -9.0, "Price Watch": "€-9.00 (cheaper)", "Outbound": "KRK->CTA", "Out Date": "2027-06-04 07:00-09:30", "Return": "CTA->KRK", "Ret Date": "2027-06-08 10:00-12:30", "Nights": 4, "Stops": "0+0"},
+    {"Total EUR": 82.0, "Prev EUR": 82.0, "Delta EUR": 0.0, "Price Watch": "€0.00 (unchanged)", "Outbound": "KRK->CTA", "Out Date": "2027-06-04 17:00-19:30", "Return": "CTA->KRK", "Ret Date": "2027-06-08 20:00-22:30", "Nights": 4, "Stops": "0+0"},
+    {"Total EUR": 62.0, "Prev EUR": 70.0, "Delta EUR": -8.0, "Price Watch": "€-8.00 (cheaper)", "Outbound": "KRK->SVG", "Out Date": "2027-06-04 09:00-11:10", "Return": "SVG->KRK", "Ret Date": "2027-06-07 12:00-14:10", "Nights": 3, "Stops": "0+0"},
+])
+
+assert len(_group_results_df(_multi_df, "all", "EN")) == 8
+
+_grp_iata = _group_results_df(_multi_df, "dest_iata", "EN")
+assert len(_grp_iata) == 4
+assert list(_grp_iata["Total EUR"]) == [34.0, 41.0, 48.0, 62.0], f"Unexpected sorted prices: {list(_grp_iata['Total EUR'])}"
+assert list(_grp_iata["Offers"]) == [3, 2, 2, 1]
+assert _grp_iata.iloc[0]["Outbound"] == "KRK->BGY"
+assert _grp_iata.iloc[0]["Delta EUR"] == -15.0 and "cheaper" in _grp_iata.iloc[0]["Price Watch"]
+assert "34–90 €" in _grp_iata.iloc[0]["Price Range"]
+
+_grp_metro = _group_results_df(_multi_df, "dest_metro", "EN")
+assert len(_grp_metro) == 3  # MILAN (BGY+MXP = 5 offers, min 34€), CTA (2 offers, min 41€), SVG (1 offer, 62€)
+assert list(_grp_metro["Total EUR"]) == [34.0, 41.0, 62.0]
+assert list(_grp_metro["Offers"]) == [5, 2, 1]
+assert "MILAN" in _grp_metro.iloc[0]["Destination"]
+
+_grp_date = _group_results_df(_multi_df, "dest_date", "EN")
+assert len(_grp_date) == 6  # BGY 06-04, CTA 06-04, MXP 06-04, BGY 06-05, SVG 06-04, MXP 06-05
+assert _grp_date.iloc[0]["Total EUR"] == 34.0
+print("  16.2 Group-By ('dest_iata', 'dest_metro', 'dest_date') + Price Watch delta preservation: OK")
+
+# 16.3 Headless AppTest: Sequential History Stepping (ZERO PMO leak!), Group-By UI & Separated Sidebar CRUD
+logging.disable(logging.WARNING)
+try:
+    from streamlit.testing.v1 import AppTest
+    _orig_db_ui3 = engine.db.DB_PATH
+    engine.db.DB_PATH = os.path.join(_test_tmp_dir, "test_ui_suite16.db")
+    try:
+        conn_ui16 = engine.db.get_connection()
+        # Seed cached LIVE flights in SQLite for CTA, PMO, and TPS (note PMO & TPS share SICILY_WEST metro!)
+        engine.db.store_flights(
+            conn_ui16, "serpapi_gf",
+            {"departure_id": "KRK,KTW", "arrival_id": "CTA,PMO,TPS", "outbound_date": "2027-06-04", "type": 2},
+            [
+                {"orig_airport": "KRK", "dest_airport": "PMO", "flight_date": "2027-06-04", "departure_time": "07:00", "arrival_time": "09:15", "airline": "Ryanair", "flight_no": "FR 10", "price_eur": 19.0, "stops": 0, "duration_min": 135, "direction": "outbound"},
+                {"orig_airport": "KRK", "dest_airport": "CTA", "flight_date": "2027-06-04", "departure_time": "08:00", "arrival_time": "10:20", "airline": "Wizz Air", "flight_no": "W6 20", "price_eur": 29.0, "stops": 0, "duration_min": 140, "direction": "outbound"},
+                {"orig_airport": "KTW", "dest_airport": "CTA", "flight_date": "2027-06-04", "departure_time": "14:00", "arrival_time": "16:20", "airline": "Ryanair", "flight_no": "FR 21", "price_eur": 45.0, "stops": 0, "duration_min": 140, "direction": "outbound"},
+                {"orig_airport": "KRK", "dest_airport": "TPS", "flight_date": "2027-06-04", "departure_time": "11:00", "arrival_time": "13:15", "airline": "Ryanair", "flight_no": "FR 30", "price_eur": 34.0, "stops": 0, "duration_min": 135, "direction": "outbound"},
+            ],
+            is_mock=False,
+        )
+        engine.db.store_flights(
+            conn_ui16, "serpapi_gf",
+            {"departure_id": "CTA,PMO,TPS", "arrival_id": "KRK,KTW", "outbound_date": "2027-06-08", "type": 2},
+            [
+                {"orig_airport": "PMO", "dest_airport": "KRK", "flight_date": "2027-06-08", "departure_time": "10:00", "arrival_time": "12:15", "airline": "Ryanair", "flight_no": "FR 11", "price_eur": 20.0, "stops": 0, "duration_min": 135, "direction": "inbound"},
+                {"orig_airport": "CTA", "dest_airport": "KRK", "flight_date": "2027-06-08", "departure_time": "11:00", "arrival_time": "13:20", "airline": "Wizz Air", "flight_no": "W6 22", "price_eur": 31.0, "stops": 0, "duration_min": 140, "direction": "inbound"},
+                {"orig_airport": "CTA", "dest_airport": "KTW", "flight_date": "2027-06-08", "departure_time": "17:00", "arrival_time": "19:20", "airline": "Ryanair", "flight_no": "FR 23", "price_eur": 42.0, "stops": 0, "duration_min": 140, "direction": "inbound"},
+                {"orig_airport": "TPS", "dest_airport": "KRK", "flight_date": "2027-06-08", "departure_time": "14:00", "arrival_time": "16:15", "airline": "Ryanair", "flight_no": "FR 31", "price_eur": 36.0, "stops": 0, "duration_min": 135, "direction": "inbound"},
+            ],
+            is_mock=False,
+        )
+
+        all_wds = ["Pn", "Wt", "Śr", "Cz", "Pt", "Sb", "Nd"]
+        # Profile 1 (includes PMO, CTA, TPS + legacy ITALY_ISLANDS + legacy metro_expand=True)
+        p1_id = engine.db.save_search_profile(
+            conn_ui16, "exact",
+            {
+                "origin_groups": ["PL_SOUTH"], "origins": ["KRK", "KTW"],
+                "dest_source": "region", "dest_groups": ["ITALY_ISLANDS"],
+                "dests": ["CTA", "PMO", "TPS"],
+                "metro_expand": True,  # legacy saved True without metro_expand_explicit
+                "dep_from": "2027-06-04", "dep_to": "2027-06-04",
+                "ret_from": "2027-06-08", "ret_to": "2027-06-08",
+                "nmin": 3, "nmax": 5, "out_weekdays": all_wds, "ret_weekdays": all_wds,
+                "search_mode": "oneway", "direct_only": False, "allow_diff_return": False,
+            },
+            is_favorite=False,
+            timestamp_override="2027-06-01T10:00:00+00:00",
+        )
+        # Profile 2 (overlapping CTA + TPS, NO PMO! Exact replica of user's bug scenario!)
+        p2_id = engine.db.save_search_profile(
+            conn_ui16, "exact",
+            {
+                "origin_groups": ["PL_SOUTH"], "origins": ["KRK", "KTW"],
+                "dest_source": "region", "dest_groups": ["ITALY_ISLANDS"],
+                "dests": ["CTA", "TPS"],
+                "metro_expand": True,  # legacy saved True without metro_expand_explicit
+                "dep_from": "2027-06-04", "dep_to": "2027-06-04",
+                "ret_from": "2027-06-08", "ret_to": "2027-06-08",
+                "nmin": 3, "nmax": 5, "out_weekdays": all_wds, "ret_weekdays": all_wds,
+                "search_mode": "oneway", "direct_only": False, "allow_diff_return": False,
+            },
+            is_favorite=False,
+            timestamp_override="2027-06-01T10:01:00+00:00",
+        )
+        conn_ui16.close()
+
+        at16 = AppTest.from_file("app.py", default_timeout=30)
+        at16.run()
+        assert not at16.exception
+
+        # Step 1: Load Profile 1 (CTA, PMO, TPS) -> PMO MUST be present (cheapest 19+20=39 EUR)
+        at16.selectbox(key="sb_hist_sel_all").set_value(p1_id).run()
+        at16.button(key="sb_hist_load_all").click().run()
+        assert not at16.exception
+        assert at16.session_state["ec_dreg_airports_ms"] == ["CTA", "PMO", "TPS"]
+        ec_res_1 = at16.session_state["exact_results"]
+        assert ec_res_1 is not None and any(r["out_dest"] == "PMO" for r in ec_res_1[1])
+
+        # Step 2: Immediately step to Profile 2 (CTA, TPS — NO PMO!) -> ZERO PMO anywhere!
+        at16.selectbox(key="sb_hist_sel_all").set_value(p2_id).run()
+        at16.button(key="sb_hist_load_all").click().run()
+        assert not at16.exception
+        assert at16.session_state["kb_dreg_airports_ms"] == ["CTA", "TPS"]
+        assert at16.session_state["ec_dreg_airports_ms"] == ["CTA", "TPS"]
+        assert at16.session_state["cb_dreg_airports_ms"] == ["CTA", "TPS"]
+        assert at16.session_state["ec_metro_expand"] is False
+        assert at16.session_state["cb_metro_expand"] is False
+
+        ec_res_2 = at16.session_state["exact_results"]
+        assert ec_res_2 is not None and len(ec_res_2[1]) == 3  # 2 CTA combos + 1 TPS combo, 0 PMO!
+        assert all(r["out_dest"] != "PMO" and r["ret_orig"] != "PMO" for r in ec_res_2[1]), \
+            f"Stale PMO leaked into exact_results: {ec_res_2[1]}"
+        cb_res_2 = at16.session_state["combined_results"]
+        assert cb_res_2 is not None and len(cb_res_2) == 3
+        assert not cb_res_2["Outbound"].astype(str).str.contains("PMO").any(), "PMO leaked into Combined Outbound!"
+        assert not cb_res_2["Return"].astype(str).str.contains("PMO").any(), "PMO leaked into Combined Return!"
+
+        flight_dfs_p2 = [d.value for d in at16.dataframe if "Outbound" in d.value.columns]
+        assert len(flight_dfs_p2) >= 2
+        for fdf in flight_dfs_p2:
+            assert not fdf["Outbound"].astype(str).str.contains("PMO").any(), "PMO leaked into rendered DataFrame!"
+            assert not fdf["Return"].astype(str).str.contains("PMO").any(), "PMO leaked into rendered DataFrame!"
+
+        # Step 3: Activate Group-By "Cheapest per Destination Airport (IATA)" on Exact tab
+        # Before grouping: 3 rows (KRK->CTA 60€, KRK->TPS 70€, KTW->CTA 87€)
+        # After grouping:  2 rows (CTA 60€ with Offers=2, TPS 70€ with Offers=1)
+        at16.radio(key="ec_group_mode").set_value("dest_iata").run()
+        assert not at16.exception
+        grouped_dfs = [d.value for d in at16.dataframe if "Destination" in d.value.columns and "Offers" in d.value.columns]
+        assert len(grouped_dfs) == 1
+        gdf = grouped_dfs[0]
+        assert len(gdf) == 2
+        assert list(gdf["Total EUR"]) == [60.0, 70.0]
+        assert list(gdf["Offers"]) == [2, 1]
+
+        # Step 4: Sidebar separated Favorites & Search History UI actions (Promote -> Clear History -> Delete Favorite)
+        at16.text_input(key="sb_hist_prom_name_all").set_value("Sicily No PMO").run()
+        at16.button(key="sb_hist_promote_all").click().run()
+        assert not at16.exception
+
+        # Clear remaining history (wipes p1_id while keeping promoted p2_id in ★ Favorites!)
+        at16.button(key="sb_hist_clear_all").click().run()
+        assert not at16.exception
+
+        conn_chk = engine.db.get_connection()
+        try:
+            assert engine.db.get_search_history(conn_chk) == []
+            fav_rows_chk = engine.db.get_favorite_searches(conn_chk)
+            assert len(fav_rows_chk) == 1 and fav_rows_chk[0]["id"] == p2_id and fav_rows_chk[0]["name"] == "Sicily No PMO"
+        finally:
+            conn_chk.close()
+
+        # Delete the Favorite from ★ Favorites sub-tab
+        at16.button(key="sb_fav_del_all").click().run()
+        assert not at16.exception
+        conn_chk2 = engine.db.get_connection()
+        try:
+            assert engine.db.get_favorite_searches(conn_chk2) == []
+        finally:
+            conn_chk2.close()
+    finally:
+        engine.db.DB_PATH = _orig_db_ui3
+finally:
+    logging.disable(logging.NOTSET)
+print("  16.3 AppTest UI: History stepping (0 PMO leak), Group-By 'dest_iata' & separated Favorites/History CRUD: OK")
 
 # Cleanup temporary database directory
 shutil.rmtree(_test_tmp_dir, ignore_errors=True)

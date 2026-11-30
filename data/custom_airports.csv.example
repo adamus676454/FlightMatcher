@@ -1,0 +1,11 @@
+# FlightMatcher Optional Custom Airports CSV Template
+# Copy to data/custom_airports.csv and add rows with schema:
+#   iata,city_en,city_pl,country_code
+#
+# Custom entries become searchable by IATA code, city name (EN/PL), and country
+# in manual airport selection without bloating DESTINATION_REGIONS presets.
+iata,city_en,city_pl,country_code
+# JFK,New York JFK,Nowy Jork JFK,US
+# BKK,Bangkok Suvarnabhumi,Bangkok Suvarnabhumi,TH
+# NRT,Tokyo Narita,Tokio Narita,JP
+# INV,Inverness,Inverness,GB

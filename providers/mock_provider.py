@@ -3,8 +3,8 @@ providers/mock_provider.py – FlightMatcher realistic test data generator for M
 
 Generates deterministic, clearly-labelled MOCK flights in EUR covering:
   - Milan (BGY/MXP), Rome (FCO/CIA), Sicily East (CTA/CIY),
-    Georgia (KUT), Barcelona (BCN/GRO), and more.
-  - Both outbound and inbound legs for matcher testing.
+    Georgia (KUT), Barcelona (BCN/GRO), UK/Nordics, and more.
+  - Both outbound and inbound legs (with realistic durations & stops) for matcher testing.
 
 ALL prices are in EUR. Every record is flagged is_mock=True.
 """
@@ -59,21 +59,7 @@ def generate_mock_flights(
     return_date: str | None = None,
     direction: str = "outbound",
 ) -> list[dict]:
-    """Generate a set of realistic mock flights.
-
-    Parameters
-    ----------
-    origin_airports : list[str]
-        E.g. ["KRK", "KTW"]
-    dest_airports : list[str]
-        E.g. ["BGY", "MXP", "FCO", "CIA", "CTA", "CIY", "KUT"]
-    outbound_date : str
-        ISO date for outbound flights.
-    return_date : str | None
-        ISO date for inbound flights (if generating round-trip legs).
-    direction : str
-        'outbound', 'inbound', or 'both'.
-    """
+    """Generate a set of realistic mock flights."""
     flights: list[dict] = []
     rng = random.Random(42)  # deterministic
 
@@ -98,7 +84,6 @@ def generate_mock_flights(
             for dest in dests:
                 if orig == dest:
                     continue
-                # 1-3 flights per route
                 n_flights = rng.randint(1, 3)
                 for _ in range(n_flights):
                     airline_name, airline_code = rng.choice(mock_airlines)
@@ -150,7 +135,7 @@ def generate_mock_kiwi_flights(
     nights_in_dst_from: int = 2,
     nights_in_dst_to: int = 14,
 ) -> list[dict]:
-    """Generate mock Kiwi-style round-trip offers respecting date and night bounds."""
+    """Generate mock Kiwi-style round-trip offers respecting date, night, and duration bounds."""
     seed_val = sum(c * (idx + 1) for idx, c in enumerate(f"{origin_airport}{dest_airport}{date_from}".encode()))
     rng = random.Random(seed_val)
 
@@ -214,8 +199,20 @@ def generate_mock_kiwi_flights(
         airline = rng.choice(mock_airlines)
 
         out_stops = rng.choices([0, 1], weights=[80, 20])[0]
-        dur_min = rng.randint(100, 300)
-        ret_stops = 1 if (dur_min % 7 == 0) else 0
+        out_dur = rng.randint(100, 260)
+        ret_stops = 1 if (out_dur % 7 == 0) else 0
+        ret_dur = rng.randint(100, 260)
+
+        out_dep_h = rng.randint(5, 20)
+        out_dep_m = rng.choice(["00", "15", "30", "45"])
+        out_dep_str = f"{out_dep_h:02d}:{out_dep_m}"
+        out_arr_str = (datetime.strptime(f"{out_date} {out_dep_str}", "%Y-%m-%d %H:%M") + timedelta(minutes=out_dur)).strftime("%H:%M")
+
+        ret_dep_h = rng.randint(6, 21)
+        ret_dep_m = rng.choice(["00", "15", "30", "45"])
+        ret_dep_str = f"{ret_dep_h:02d}:{ret_dep_m}"
+        ret_arr_str = (datetime.strptime(f"{ret_date} {ret_dep_str}", "%Y-%m-%d %H:%M") + timedelta(minutes=ret_dur)).strftime("%H:%M")
+
         results.append({
             "provider": "mock",
             "direction": "roundtrip",
@@ -225,13 +222,13 @@ def generate_mock_kiwi_flights(
             "dest_metro_group": get_metro_group(dest_airport),
             "flight_date": out_date,
             "outbound_date": out_date,
-            "outbound_dep_time": f"{rng.randint(5,21):02d}:{rng.choice(['00','15','30','45'])}",
-            "outbound_arr_time": f"{rng.randint(8,23):02d}:{rng.choice(['00','15','30','45'])}",
+            "outbound_dep_time": out_dep_str,
+            "outbound_arr_time": out_arr_str,
             "outbound_airline": f"[MOCK] {airline}",
             "outbound_flight_no": f"MOCK-{airline[:2].upper()}{1000+i}",
             "return_date": ret_date,
-            "return_dep_time": f"{rng.randint(5,21):02d}:{rng.choice(['00','15','30','45'])}",
-            "return_arr_time": f"{rng.randint(8,23):02d}:{rng.choice(['00','15','30','45'])}",
+            "return_dep_time": ret_dep_str,
+            "return_arr_time": ret_arr_str,
             "return_airline": f"[MOCK] {airline}",
             "return_flight_no": f"MOCK-{airline[:2].upper()}{2000+i}",
             "return_orig_airport": dest_airport,
@@ -243,7 +240,9 @@ def generate_mock_kiwi_flights(
             "stops": out_stops,
             "return_stops": ret_stops,
             "nights": nights,
-            "duration_min": dur_min,
+            "outbound_duration_min": out_dur,
+            "return_duration_min": ret_dur,
+            "duration_min": out_dur + ret_dur,
             "booking_token": None,
             "raw_json": None,
             "is_mock": True,
